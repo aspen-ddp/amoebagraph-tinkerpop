@@ -5,6 +5,7 @@ import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{Millis, Seconds, Span}
 
+import java.lang.ref.WeakReference
 import java.util.concurrent.{Executors, LinkedBlockingQueue, ThreadFactory, ThreadPoolExecutor, TimeUnit}
 import java.util.concurrent.atomic.AtomicInteger
 import scala.concurrent.{Await, ExecutionContext, Future, Promise}
@@ -121,12 +122,30 @@ class WalkIteratorSuite extends AnyFunSuite with Matchers with TimeLimitedTests 
     for _ <- 1 to 1000 do
       val it = WalkIterator[Int](new FakeWalk(100)(_))
       it.next() shouldBe 0
-    // Dropped without close: each walk waits on a future nobody completes, which holds no thread
+    // Dropped without close: until collected, each walk waits on its pending fn's future, which holds no thread
     eventually(timeout(Span(10, Seconds)), interval(Span(100, Millis))):
       pool.getActiveCount shouldBe 0
       pool.getQueue.size shouldBe 0
     Thread.sleep(500)
     Thread.activeCount should be <= before + 5
+
+  test("an abandoned iterator ends its walk once collected"):
+    val n = 1000
+    // Built in a method of its own, so that no local of the test keeps an iterator reachable
+    def abandon(): (Seq[Future[Unit]], Seq[WeakReference[AnyRef]]) =
+      val made = (1 to n).map: _ =>
+        val walk = new FakeWalk(100)
+        val it = WalkIterator[Int](walk(_))
+        it.next() shouldBe 0
+        (walk.future, new WeakReference[AnyRef](it))
+      (made.map(_._1), made.map(_._2))
+    val (walks, iterators) = abandon()
+    eventually(timeout(Span(30, Seconds)), interval(Span(100, Millis))):
+      System.gc()
+      iterators.count(_.get != null) shouldBe 0
+      walks.count(!_.isCompleted) shouldBe 0
+    // Ended by the iterator's close, not by running to their end
+    walks.foreach(_.value.get.isFailure shouldBe true)
 
   test("ofSeq yields the sequence"):
     val it = WalkIterator.ofSeq(Seq("a", "b", "c"))

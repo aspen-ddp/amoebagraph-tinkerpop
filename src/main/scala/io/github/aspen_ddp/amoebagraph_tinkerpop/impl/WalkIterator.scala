@@ -2,34 +2,53 @@ package io.github.aspen_ddp.amoebagraph_tinkerpop.impl
 
 import org.apache.tinkerpop.gremlin.structure.util.CloseableIterator
 
+import java.lang.ref.Cleaner
 import scala.concurrent.{ExecutionContext, Future, Promise}
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NoStackTrace
-import scala.util.{Failure, Success}
+import scala.util.Failure
 
 /** AmoebaGraph's push-based walks as TinkerPop's iterators */
 object WalkIterator:
 
   /** The walk starts on the first hasNext. At most one element is handed over at a time */
-  def apply[A](walk: (A => Future[Unit]) => Future[Unit]): CloseableIterator[A] = new Handover(walk)
+  def apply[A](walk: (A => Future[Unit]) => Future[Unit]): CloseableIterator[A] = new Facade(new Handover(walk))
 
   def ofSeq[A](elements: Seq[A]): CloseableIterator[A] = CloseableIterator.of(elements.iterator.asJava)
 
-  /** Fails the walk's pending `fn` when its iterator is closed. Ends the walk; never reported */
+  /** Fails the walk's pending `fn` when its iterator is closed or collected. Ends the walk; never reported */
   private object WalkClosed extends Exception("The walk's iterator was closed") with NoStackTrace
+
+  /** Closes the handovers of iterators dropped without `close`, once they are unreachable */
+  private val cleaner: Cleaner = Cleaner.create()
+
+  /** Built here rather than in `Facade`, where a lambda naming its `handover` would capture the facade itself */
+  private def closing(handover: Handover[?]): Runnable = () => handover.close()
+
+  /** The iterator the consumer holds. The walk's `fn` reaches only the `Handover`, never this, so an iterator dropped
+    * without `close` becomes unreachable while its walk still waits; the cleaner then closes the handover, which fails
+    * the walk's pending `fn` and so ends the walk. The cleaner's action captures the handover only.
+    */
+  private final class Facade[A](handover: Handover[A]) extends CloseableIterator[A]:
+    private val cleanable = cleaner.register(this, closing(handover))
+
+    override def hasNext: Boolean = handover.hasNext
+    override def next(): A = handover.next()
+    // Runs the handover's close at most once, here or by the cleaner
+    override def close(): Unit = cleanable.clean()
 
   /** A one-slot handover between the walk, on Aspen's client context, and the consumer, on its own thread.
     *
     * The walk's `fn(a)` puts `a` in the slot with a fresh promise and returns that promise's future, so the walk waits
     * there and no thread is held. `next` takes the element and keeps its promise; the consumer's following `hasNext`
     * completes it, letting the walk continue, and waits (with `Blocking`'s timeout) for the slot to fill or the walk to
-    * end. `close` fails the pending promise with `WalkClosed`. An iterator dropped without `close` leaves its walk
-    * waiting on a future nobody completes, which is garbage with it.
+    * end. `close` fails the pending promise with `WalkClosed`, run by the consumer or, for an iterator dropped without
+    * `close`, by the cleaner (see `Facade`). It must therefore not reference the `Facade`.
     *
     * The lock is held only to read and change the fields below, never while waiting, so the walk's `fn` never blocks
     * on the consumer. Promises are completed outside it.
     */
-  private final class Handover[A](walk: (A => Future[Unit]) => Future[Unit]) extends CloseableIterator[A]:
+  private final class Handover[A](walk: (A => Future[Unit]) => Future[Unit]):
     private val lock = new Object
     private var started = false
     private var closed = false
@@ -70,7 +89,7 @@ object WalkIterator:
         catch case scala.util.control.NonFatal(e) => Future.failed(e)
       f.onComplete(walkEnded)(using ExecutionContext.parasitic)
 
-    override def hasNext: Boolean =
+    def hasNext: Boolean =
       var result: Option[Boolean] = None
       while result.isEmpty do
         var startNow = false
@@ -102,7 +121,7 @@ object WalkIterator:
           Blocking.await(waitOn.nn)
       result.get
 
-    override def next(): A =
+    def next(): A =
       if !hasNext then
         throw new NoSuchElementException("The walk has ended")
       lock.synchronized:
@@ -114,7 +133,7 @@ object WalkIterator:
           // Closed from another thread since hasNext
           case None => throw new NoSuchElementException("The walk's iterator was closed")
 
-    override def close(): Unit =
+    def close(): Unit =
       val pending = lock.synchronized:
         if closed then
           Nil
