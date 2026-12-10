@@ -45,7 +45,40 @@ authentication or TLS.
 
 ## Property values
 
-To be written.
+A property value is stored as AmoebaGraph's opaque bytes, written by `codec.ValueCodec`. This is a persisted format and
+never changes incompatibly. Layout: byte 0 is the format version (1), byte 1 the tag, then the payload.
+
+| Tag | Type | Payload |
+|---|---|---|
+| 1 | Boolean | one byte, 0 or 1 |
+| 2 | Byte | one byte with the sign bit flipped |
+| 3 | Short | 2 bytes big-endian, sign bit flipped |
+| 4 | Integer | 4 bytes big-endian, sign bit flipped |
+| 5 | Long | 8 bytes big-endian, sign bit flipped |
+| 6 | Float | IEEE bits as 4 bytes big-endian; positive: sign bit flipped; negative: all bits inverted |
+| 7 | Double | the same, 8 bytes |
+| 8 | BigInteger | sign byte (0 negative, 1 zero, 2 positive), 4-byte big-endian magnitude length, magnitude (big-endian, no leading zero); for negatives the length and magnitude bytes are inverted |
+| 9 | BigDecimal | after `stripTrailingZeros`: scale as 4-byte big-endian Int, then the unscaled value as tag 8's payload |
+| 10 | String | UTF-8 |
+| 11 | UUID | 16 bytes: each long big-endian with the sign bit flipped |
+| 12 | java.util.Date | epoch millis as tag 5's payload |
+| 13 | OffsetDateTime | epoch second as tag 5's payload, nano as 4 bytes big-endian, offset seconds as tag 4's payload |
+| 14 | byte[] | the bytes |
+| 20 | List | element count (4 bytes big-endian), then each element |
+| 21 | Set | the same, elements sorted by their encoded bytes |
+| 22 | Map | entry count, then each key and its value, entries sorted by the encoded key then value |
+
+A collection element (and a map key or value) is a 4-byte big-endian length followed by a full nested encoding: tag and
+payload, without the version byte. Collections nest. Float and Double are normalised as AmoebaGraph's `TypedId` does:
+every NaN becomes the canonical NaN and -0.0 becomes 0.0. Equal values therefore always encode to equal bytes (a Set's
+insertion order, a BigDecimal's trailing zeros and the NaN bit pattern do not matter). Every scalar encoding except
+BigDecimal orders by unsigned byte comparison as the values order (OffsetDateTime orders by instant, then offset);
+BigDecimal is canonical but not order-preserving, which a later index design revisits.
+
+Other types (including null, `Character` and arbitrary objects) are refused with TinkerPop's
+`Property.Exceptions.dataTypeOfPropertyValueNotSupported`. Bytes that are not in this format (no version byte 1, an
+unknown tag, or malformed) decode as their raw `byte[]`, so values written by other users of the database stay readable.
+Decoded collections are `java.util` List, Set (insertion ordered) and Map.
 
 ## Elements and transactions
 
