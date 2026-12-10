@@ -1,0 +1,29 @@
+Backlog
+=======
+
+Each item names where it starts and what a later task needs to know.
+
+Using AmoebaGraph's property indexes
+  The provider's traversal strategies, the property value encoding
+  Lookups by property value (g.V().has('person', 'email', x), the usual way into a graph) start as scans: of a label's
+  vertices through AmoebaGraph's label tree when the traversal names a label, otherwise of every vertex. Fine for
+  small graphs, a long scan per lookup for millions of vertices. AmoebaGraph's backlog item "Property indexes" adds
+  declared (label, key) indexes that commit atomically with the data; once it exists, this project should use them.
+  Notes:
+  - Waits for AmoebaGraph's property indexes. Until then, keep the value encoding canonical (equal values, equal
+    bytes) and order-preserving within each scalar type (unsigned byte order is value order), so that the indexes can
+    key on the encoded bytes with no re-encoding of stored data.
+  - Gremlin's has() treats numerics of different types as equal (1, 1L, 1.0). Settle with the index work whether an
+    index keys on a normalised numeric form (derived from the value when the entry is written) so that such lookups
+    match, or the strategy uses the index only for the stored type and filters the rest by scan.
+  - A provider strategy, modelled on TinkerGraph's index use (TinkerGraphStepStrategy folding has() containers into
+    its GraphStep), folds the has() steps following g.V() into the provider's GraphStep and, when an enabled index
+    covers a (label, key) with eq, within, or a range predicate (gt, gte, lt, lte, between, inside), answers from the
+    index; the remaining has() steps filter the result as usual. A key indexed on several labels with no label in the
+    traversal can union those indexes only if every vertex with the key has an indexed label; otherwise scan.
+  - Only enabled indexes are used: one still building would miss vertices.
+  - Expose index management through the provider: AmoebaGraph's commands for scripts and operators, and perhaps a
+    provider-specific management API, as JanusGraph's ManagementSystem, for applications. Unique indexes surface as
+    a constraint violation the application can recognise.
+  - Report index use in profile() / explain() so an application can see whether a lookup scanned.
+  - Test with TinkerPop's process test suite run both with and without indexes declared: results must not change.
