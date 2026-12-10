@@ -32,7 +32,16 @@ authentication or TLS.
 
 ## Identifiers
 
-To be written.
+`codec.IdCodec` maps TinkerPop ids (Java objects) to AmoebaGraph's `GraphId` and back.
+
+- Accepted ids: `Byte`, `Short`, `Integer` and `Long` are all stored as `TypedId.LongId`, so `g.V(1)` and `g.V(1L)` find
+  the same vertex; `String` as `StringId`; `UUID` as `UuidId`. An `Element` stands for its `id()`. Any other type,
+  floating point numbers included (equality is unreliable), is refused, and `IdCodec.isSupported` says which.
+- `element.id()` returns the decoded `Long`, `String` or `UUID`. The string `"1"` and the number `1` are different ids.
+- A stored `GraphId` that is not a long, string or UUID `TypedId` (an `IntId`, `FloatId` or `DoubleId`, or bytes written
+  through AmoebaGraph's API directly) is exposed as a `RawId` wrapping its bytes, printed as `raw:` and the hex bytes.
+  Passing a `RawId` back as an id gives the same `GraphId`, so such vertices stay reachable.
+- Without a supplied id, the provider generates a random UUID (`UuidId`), for vertices and edges alike.
 
 ## Property values
 
