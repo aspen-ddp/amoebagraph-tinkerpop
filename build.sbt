@@ -3,6 +3,8 @@
 val aspenVersion = "0.6-SNAPSHOT"
 val amoebagraphVersion = "0.1-SNAPSHOT"
 val tinkerpopVersion = "3.8.2"
+// Aspen's Netty. Gremlin Server and its driver bring 4.1 (through netty-all); every module is forced to this one
+val nettyVersion = "4.2.19.Final"
 
 lazy val root = (project in file(".")).
   settings(
@@ -29,6 +31,19 @@ lazy val root = (project in file(".")).
       // TinkerPop's provider suites are JUnit 4 runners
       "com.github.sbt"       %  "junit-interface"     % "0.13.3" % "test",
     ),
+
+    // One Netty: every module Gremlin Server's netty-all pulls in, at Aspen's version. Left alone, 4.1's netty-codec
+    // repeats classes of 4.2's netty-codec-base, and which copy loads would depend on the class path's order
+    dependencyOverrides ++= Seq(
+      "netty-all", "netty-common", "netty-buffer", "netty-transport", "netty-handler", "netty-resolver",
+      "netty-codec", "netty-codec-base", "netty-codec-dns", "netty-codec-haproxy", "netty-codec-http",
+      "netty-codec-http2", "netty-codec-memcache", "netty-codec-mqtt", "netty-codec-redis", "netty-codec-smtp",
+      "netty-codec-socks", "netty-codec-stomp", "netty-codec-xml", "netty-handler-proxy", "netty-handler-ssl-ocsp",
+      "netty-resolver-dns", "netty-resolver-dns-classes-macos", "netty-resolver-dns-native-macos",
+      "netty-transport-classes-epoll", "netty-transport-classes-kqueue", "netty-transport-native-epoll",
+      "netty-transport-native-kqueue", "netty-transport-native-unix-common", "netty-transport-rxtx",
+      "netty-transport-sctp", "netty-transport-udt",
+    ).map("io.netty" % _ % nettyVersion),
 
     // TinkerPop's suites and Netty prefer a clean JVM
     Test / fork := true,

@@ -72,13 +72,13 @@ To be written.
 ## Operational requirements
 
 **Netty.** Aspen uses Netty 4.2.19; Gremlin Server 3.8.2 and its driver bring Netty 4.1.137 (through `netty-all`).
-The build resolves the modules both use (`netty-common`, `-buffer`, `-transport`, `-handler`, `-resolver`) to 4.2.19,
-and keeps 4.1.137 for the modules only Gremlin Server uses (`netty-codec`, `netty-codec-http` and the rest of
-`netty-all`). Gremlin Server and an Aspen client run together on that class path in one JVM, with no override, shading
-or separate class loader (`GremlinServiceSuite`): none of the spike's fallbacks was needed. One caveat: 4.1's
-`netty-codec` repeats 95 classes of 4.2's `netty-codec-base`, and the 4.2 copies win only because `netty-codec-base`
-comes first on the class path. A packaging of the server program must keep that order, or force every `io.netty`
-module to 4.2.19 (`dependencyOverrides`, the spike's first fallback).
+`build.sbt` forces every Netty module to Aspen's version (`nettyVersion`, in `dependencyOverrides`), `netty-all`
+included, so the class path holds one Netty, 4.2.19, with no class in two jars (left alone, 4.1's `netty-codec` would
+repeat classes of 4.2's `netty-codec-base`, and which copy loaded would depend on the class path's order). Gremlin
+Server runs on 4.2, which keeps 4.1's API, beside an Aspen client in one JVM (`GremlinServiceSuite`), with no shading or
+separate class loader. `netty-all` 4.2 also brings modules 4.1's did not (HTTP/3, QUIC, io_uring, marshalling,
+protobuf codecs); nothing else on the class path changes. A Netty module added to the build later goes into the
+override list too.
 
 The test JVM runs with `--enable-native-access=ALL-UNNAMED` (zstd-jni and Netty load native code) and
 `--sun-misc-unsafe-memory-access=allow` (Scala's lazy vals), which silence the JDK's warnings at startup; the server
