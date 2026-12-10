@@ -78,7 +78,10 @@ BigDecimal is canonical but not order-preserving, which a later index design rev
 Other types (including null, `Character` and arbitrary objects) are refused with TinkerPop's
 `Property.Exceptions.dataTypeOfPropertyValueNotSupported`. Bytes that are not in this format (no version byte 1, an
 unknown tag, or malformed) decode as their raw `byte[]`, so values written by other users of the database stay readable.
-Decoded collections are `java.util` List, Set (insertion ordered) and Map.
+Decoded collections are `java.util` List, Set (insertion ordered) and Map. Scala `BigInt`, `BigDecimal`, `Seq`, `Set` and
+`Map` are accepted on encode and decode as the `java.math` and `java.util` types. A Set drops elements that encode
+equally (0.0 and -0.0, two NaNs); a Map whose keys encode equally is refused.
+A String payload that is not well-formed UTF-8 decodes as the raw `byte[]`.
 
 ## Elements and transactions
 

@@ -84,8 +84,13 @@ class ValueCodecSuite extends AnyFunSuite with Matchers:
     val z = ZoneOffset.UTC
     sorted(List(OffsetDateTime.of(1960, 1, 1, 0, 0, 0, 0, z), OffsetDateTime.of(1970, 1, 1, 0, 0, 0, 0, z),
       OffsetDateTime.of(1970, 1, 1, 0, 0, 0, 5, z), OffsetDateTime.of(2020, 1, 1, 0, 0, 0, 0, z)))
-    // the same instant at a different offset sorts by instant first
+    // an earlier instant sorts first whatever its offset
     cmp(OffsetDateTime.of(2020, 1, 1, 0, 0, 0, 0, ZoneOffset.ofHours(5)), OffsetDateTime.of(2020, 1, 1, 0, 0, 0, 0, z)) should be < 0
+    // the same instant: the smaller offset sorts first
+    val plus5 = OffsetDateTime.of(2020, 1, 1, 5, 0, 0, 0, ZoneOffset.ofHours(5))
+    val utc = OffsetDateTime.of(2020, 1, 1, 0, 0, 0, 0, z)
+    plus5.toInstant shouldBe utc.toInstant
+    cmp(utc, plus5) should be < 0
 
   test("unsupported types are refused"):
     for v <- List[Any](new Object, 'c', null) do
@@ -102,3 +107,33 @@ class ValueCodecSuite extends AnyFunSuite with Matchers:
     val truncated = ByteString.copyFrom(Array[Byte](ValueCodec.FormatVersion, 5, 1, 2))
     ValueCodec.decode(truncated).asInstanceOf[Array[Byte]].toList shouldBe truncated.toByteArray.toList
     ValueCodec.decode(ByteString.EMPTY).asInstanceOf[Array[Byte]].length shouldBe 0
+
+  private def hex(v: Any): String = ValueCodec.encode(v).toByteArray.map(b => f"${b & 0xff}%02x").mkString(" ")
+
+  test("golden bytes"):
+    hex(1L) shouldBe "01 05 80 00 00 00 00 00 00 01"
+    hex(-1) shouldBe "01 04 7f ff ff ff"
+    hex("a") shouldBe "01 0a 61"
+    hex(true) shouldBe "01 01 01"
+    hex(1.0) shouldBe "01 07 bf f0 00 00 00 00 00 00"
+    hex(-1.0) shouldBe "01 07 40 0f ff ff ff ff ff ff"
+    hex(jl(1, "a")) shouldBe "01 14 00 00 00 02 00 00 00 05 04 80 00 00 01 00 00 00 02 0a 61"
+
+  test("malformed utf-8 in a string decodes raw"):
+    val bad = ByteString.copyFrom(Array[Byte](ValueCodec.FormatVersion, 10, 0xc3.toByte, 0x28))
+    ValueCodec.decode(bad).asInstanceOf[Array[Byte]].toList shouldBe bad.toByteArray.toList
+
+  test("sets drop elements that are equal once normalised"):
+    val s = new java.util.LinkedHashSet[Any](jl(0.0, -0.0))
+    s.size shouldBe 2
+    ValueCodec.encode(s) shouldBe ValueCodec.encode(Set(0.0))
+    ValueCodec.encode(new java.util.LinkedHashSet[Any](jl(Double.NaN, java.lang.Double.longBitsToDouble(0x7ff8000000000123L))))
+      .shouldBe(ValueCodec.encode(Set(Double.NaN)))
+    roundTrip(s).asInstanceOf[java.util.Set[?]].size shouldBe 1
+
+  test("map keys that collide after normalisation are refused"):
+    val m = new java.util.LinkedHashMap[Any, Any]()
+    m.put(0.0, "a")
+    m.put(-0.0, "b")
+    m.size shouldBe 2
+    an[IllegalArgumentException] should be thrownBy ValueCodec.encode(m)

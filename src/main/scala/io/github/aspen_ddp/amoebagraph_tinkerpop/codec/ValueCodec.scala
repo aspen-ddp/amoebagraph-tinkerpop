@@ -6,7 +6,7 @@ import org.apache.tinkerpop.gremlin.structure.Property
 import java.io.ByteArrayOutputStream
 import java.math.{BigDecimal as JBigDecimal, BigInteger}
 import java.nio.ByteBuffer
-import java.nio.charset.StandardCharsets
+import java.nio.charset.{CharacterCodingException, CodingErrorAction, StandardCharsets}
 import java.time.{Instant, OffsetDateTime, ZoneOffset}
 import java.util.{Arrays, Date, UUID}
 import scala.jdk.CollectionConverters.*
@@ -128,11 +128,11 @@ object ValueCodec:
         tagged(TagOffsetDateTime, bb(16).putLong(v.toEpochSecond ^ Long.MinValue).putInt(v.getNano)
           .putInt(v.getOffset.getTotalSeconds ^ Int.MinValue).array())
       case v: Array[Byte]  => tagged(TagBytes, v.clone())
-      case v: java.util.List[?]  => encodeSeq(TagList, v.asScala.toList)
-      case v: java.util.Set[?]   => encodeSeq(TagSet, sortedByBytes(v.asScala.toList.map(nested)))
+      case v: java.util.List[?]  => encodeSeq(TagList, v.asScala.toList.map(nested))
+      case v: java.util.Set[?]   => encodeSeq(TagSet, canonicalSet(v.asScala.toList.map(nested)))
       case v: java.util.Map[?, ?] => encodeMap(v.asScala.toList)
-      case v: scala.collection.Seq[?] => encodeSeq(TagList, v.toList)
-      case v: scala.collection.Set[?] => encodeSeq(TagSet, sortedByBytes(v.toList.map(nested)))
+      case v: scala.collection.Seq[?] => encodeSeq(TagList, v.toList.map(nested))
+      case v: scala.collection.Set[?] => encodeSeq(TagSet, canonicalSet(v.toList.map(nested)))
       case v: scala.collection.Map[?, ?] => encodeMap(v.toList)
       case _               => unsupported(value)
 
@@ -144,13 +144,14 @@ object ValueCodec:
 
   private def compare(a: Array[Byte], b: Array[Byte]): Int = Arrays.compareUnsigned(a, b)
 
-  private def sortedByBytes(items: List[Array[Byte]]): List[Array[Byte]] = items.sortWith((a, b) => compare(a, b) < 0)
+  /** Sorted by encoded bytes with duplicates dropped, as elements equal after normalisation (0.0 and -0.0) collapse */
+  private def canonicalSet(items: List[Array[Byte]]): List[Array[Byte]] =
+    val sorted = items.sortWith((a, b) => compare(a, b) < 0)
+    sorted.foldRight(List.empty[Array[Byte]]):
+      case (e, acc @ (next :: _)) if Arrays.equals(e, next) => acc
+      case (e, acc)                                         => e :: acc
 
-  private def encodeSeq(tag: Byte, items: List[Any]): Array[Byte] =
-    // Set callers pass already encoded elements, lists pass raw values
-    val encoded = items.map:
-      case b: Array[Byte] if tag == TagSet => b
-      case other                           => nested(other)
+  private def encodeSeq(tag: Byte, encoded: List[Array[Byte]]): Array[Byte] =
     withElements(tag, encoded.size, encoded)
 
   private def encodeMap(entries: List[(Any, Any)]): Array[Byte] =
@@ -159,6 +160,9 @@ object ValueCodec:
       val c = compare(a._1, b._1)
       if c != 0 then c < 0 else compare(a._2, b._2) < 0
     )
+    for (a, b) <- sorted.zip(sorted.drop(1)) do
+      if Arrays.equals(a._1, b._1) then
+        throw new IllegalArgumentException("Map keys that encode equally cannot be stored in one map")
     withElements(TagMap, sorted.size, sorted.flatMap((k, v) => List(k, v)))
 
   private def withElements(tag: Byte, count: Int, elements: List[Array[Byte]]): Array[Byte] =
@@ -211,7 +215,11 @@ object ValueCodec:
       case TagString =>
         val b = new Array[Byte](buf.remaining())
         buf.get(b)
-        new String(b, StandardCharsets.UTF_8)
+        try
+          StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(b)).toString
+        catch case e: CharacterCodingException => throw new IllegalArgumentException("malformed UTF-8", e)
       case TagUuid => new UUID(buf.getLong() ^ Long.MinValue, buf.getLong() ^ Long.MinValue)
       case TagDate => new Date(buf.getLong() ^ Long.MinValue)
       case TagOffsetDateTime =>
