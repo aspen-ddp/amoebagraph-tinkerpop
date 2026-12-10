@@ -1,0 +1,131 @@
+package io.github.aspen_ddp.amoebagraph_tinkerpop
+
+import io.github.aspen_ddp.amoebagraph.{GraphDatabase, GraphTransaction}
+import io.github.aspen_ddp.amoebagraph.error.{IdTooLarge, LabelTooLarge, PropertyKeyTooLarge, PropertyValueTooLarge}
+import io.github.aspen_ddp.amoebagraph_tinkerpop.codec.{IdCodec, ValueCodec}
+import io.github.aspen_ddp.amoebagraph_tinkerpop.impl.{Blocking, WalkIterator}
+import org.apache.commons.configuration2.{BaseConfiguration, Configuration}
+import org.apache.tinkerpop.gremlin.process.computer.GraphComputer
+import org.apache.tinkerpop.gremlin.process.traversal.TraversalStrategies
+import org.apache.tinkerpop.gremlin.structure.{Edge, Graph, Transaction, Vertex}
+import org.apache.tinkerpop.gremlin.structure.util.{CloseableIterator, ElementHelper, StringFactory}
+
+import scala.concurrent.{ExecutionContext, Future}
+import scala.jdk.CollectionConverters.*
+
+/** A TinkerPop graph over an AmoebaGraph database.
+  *
+  * Vertices and edges are light handles bound to the graph, not to a transaction: every read and write through them
+  * goes through the calling thread's transaction (`tx()`), opened on first use. Calls block on AmoebaGraph's futures,
+  * so they must never be made on the Aspen client's own execution context (docs/Design.md, "Elements and
+  * transactions").
+  */
+final class AmoebaTinkerGraph private (val db: GraphDatabase, conf: Configuration, onClose: () => Unit) extends Graph:
+
+  private val transaction = new AmoebaTransaction(this)
+
+  /** This thread's transaction, opening it (TinkerPop's read-write behaviour) */
+  private[amoebagraph_tinkerpop] def gtx: GraphTransaction = transaction.gtx
+
+  /** Marks this thread's transaction as writing, so its commit commits */
+  private[amoebagraph_tinkerpop] def wrote(): Unit = transaction.wrote()
+
+  /** The vertices with any of the labels, by AmoebaGraph's label trees, one label after another */
+  private[amoebagraph_tinkerpop] def verticesWithLabels(labels: Set[String]): CloseableIterator[Vertex] =
+    val t = gtx
+    WalkIterator[Vertex]: fn =>
+      labels.toList.foldLeft(Future.unit): (walked, label) =>
+        walked.flatMap(_ => t.foreachVertexWithLabel(label)(v => fn(AmoebaVertex(this, v.id, v.label))))(
+          using ExecutionContext.parasitic)
+
+  override def addVertex(keyValues: AnyRef*): Vertex =
+    ElementHelper.legalPropertyKeyValueArray(keyValues*)
+    val t = gtx
+    val suppliedId = ElementHelper.getIdValue(keyValues*)
+    val gid =
+      if suppliedId.isPresent then
+        val id = IdCodec.toGraphId(suppliedId.get).getOrElse(
+          throw Vertex.Exceptions.userSuppliedIdsOfThisTypeNotSupported())
+        // AmoebaGraph would fail only the commit (IdAlreadyInUse): read first, as TinkerPop expects
+        if Blocking.await(t.getVertex(id)).isDefined then
+          throw Graph.Exceptions.vertexWithIdAlreadyExists(suppliedId.get)
+        id
+      else
+        IdCodec.generate()
+    val label = ElementHelper.getLabelValue(keyValues*).orElse(Vertex.DEFAULT_LABEL)
+    ElementHelper.validateLabel(label)
+    val properties = AmoebaTinkerGraph.properties(keyValues)
+    AmoebaTinkerGraph.sized(t.addVertex(gid, label, properties))
+    wrote()
+    AmoebaVertex(this, gid, label)
+
+  /** No ids: every vertex, by a walk. Ids (values or vertices): each that exists, in order; absent ones and ids of
+    * unsupported types are skipped
+    */
+  override def vertices(vertexIds: AnyRef*): java.util.Iterator[Vertex] =
+    val t = gtx
+    if vertexIds == null || vertexIds.isEmpty then
+      WalkIterator[Vertex](fn => t.foreachVertex(v => fn(AmoebaVertex(this, v.id, v.label))))
+    else
+      val found = vertexIds.flatMap(IdCodec.toGraphId).flatMap: gid =>
+        Blocking.await(t.getVertex(gid)).map(v => AmoebaVertex(this, v.id, v.label): Vertex)
+      WalkIterator.ofSeq(found)
+
+  override def edges(edgeIds: AnyRef*): java.util.Iterator[Edge] =
+    throw new UnsupportedOperationException("edges: Task 8")
+
+  override def tx(): Transaction = transaction
+
+  override def compute[C <: GraphComputer](graphComputerClass: Class[C]): C =
+    throw Graph.Exceptions.graphComputerNotSupported()
+
+  override def compute(): GraphComputer = throw Graph.Exceptions.graphComputerNotSupported()
+
+  override def variables(): Graph.Variables = throw Graph.Exceptions.variablesNotSupported()
+
+  override def configuration(): Configuration = conf
+
+  override def features(): Graph.Features = AmoebaFeatures
+
+  /** Rolls back this thread's transaction and runs the opener's `onClose`. Nothing durable is shut down (crash-only),
+    * and other threads' transactions are left as they are
+    */
+  override def close(): Unit =
+    if transaction.isOpen then
+      transaction.rollback()
+    onClose()
+
+  override def toString: String = StringFactory.graphString(this, s"amoebagraph ${db.uuid}")
+
+object AmoebaTinkerGraph:
+  // The provider's traversal strategies, registered once the companion loads, which every graph's construction does
+  // (the constructor is private). Task 11 adds them to TinkerPop's defaults
+  TraversalStrategies.GlobalCache.registerStrategies(classOf[AmoebaTinkerGraph],
+    TraversalStrategies.GlobalCache.getStrategies(classOf[Graph]).clone())
+
+  /** A graph over a database the application has loaded, with its own Aspen client. Closing it closes nothing else */
+  def open(db: GraphDatabase): AmoebaTinkerGraph =
+    val conf = new BaseConfiguration()
+    conf.setProperty(Graph.GRAPH, classOf[AmoebaTinkerGraph].getName)
+    new AmoebaTinkerGraph(db, conf, () => ())
+
+  /** AmoebaGraph's size errors as TinkerPop's for an illegal argument, with AmoebaGraph's message and error */
+  private[amoebagraph_tinkerpop] def sized[A](write: => A): A =
+    try write
+    catch
+      case e @ (_: IdTooLarge | _: LabelTooLarge | _: PropertyKeyTooLarge | _: PropertyValueTooLarge) =>
+        throw new IllegalArgumentException(e.getMessage, e)
+
+  /** The properties of a key-value array (legal, as `ElementHelper.legalPropertyKeyValueArray` checks), encoded; the
+    * id and label left out. A null value is no value, as for a provider without null values TinkerPop expects
+    */
+  private[amoebagraph_tinkerpop] def properties(keyValues: Seq[AnyRef]): Map[String, com.google.protobuf.ByteString] =
+    keyValues.grouped(2).foldLeft(Map.empty[String, com.google.protobuf.ByteString]):
+      case (props, Seq(key: String, value)) =>
+        ElementHelper.validateProperty(key, value)
+        if value == null then
+          props - key
+        else
+          props.updated(key, ValueCodec.encode(value))
+      // T.id and T.label
+      case (props, _) => props

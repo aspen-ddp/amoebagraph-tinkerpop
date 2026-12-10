@@ -85,7 +85,80 @@ A String payload that is not well-formed UTF-8 decodes as the raw `byte[]`.
 
 ## Elements and transactions
 
-To be written.
+`AmoebaTinkerGraph.open(db)` makes a TinkerPop `Graph` over a database the application has loaded with its own Aspen
+client (which registers `GraphDatabase.typeFactories`). Closing it rolls back the calling thread's transaction and
+closes nothing else; nothing durable is shut down (crash-only). The constructor is private, so the companion, which
+registers the provider's traversal strategies with TinkerPop, has always loaded before a graph exists.
+
+**Handles.** A TinkerPop `Vertex` (`AmoebaVertex`) is a light handle, its id and label, bound to the graph and not to a
+transaction. Every read and write through it goes through the calling thread's transaction, opened if none is. So a
+handle kept across a `commit()`, or passed to another thread, sees that thread's transaction: its own writes over the
+committed state. Handles compare equal, and hash, by id (`ElementHelper`), and print as TinkerPop's `StringFactory`
+does (`v[1]`).
+
+- A read through a handle whose vertex is gone (removed in this transaction, or committed as removed) fails an
+  `IllegalStateException`, "Vertex with id … was removed.", as TinkerGraph's do (TinkerPop 3.8 has no
+  `Element.Exceptions.elementAlreadyRemoved`). A write through it is buffered as it is, unread: it fails the commit
+  (`VertexNotFound`, as a `TransactionException`). Reading before every write would put the vertex in the read set,
+  turning concurrent writes to its other properties into read conflicts.
+- `addVertex` with a supplied id (`T.id`) reads the vertex in the transaction first and fails
+  `Graph.Exceptions.vertexWithIdAlreadyExists` at once if there is one, as TinkerPop expects (AmoebaGraph alone fails
+  only the commit, `IdAlreadyInUse`). The read joins the read set, so a racing creation fails the commit instead. An id
+  of an unsupported type fails `Vertex.Exceptions.userSuppliedIdsOfThisTypeNotSupported`. Without an id, a random UUID.
+  Without a label, `vertex`.
+- `VertexProperty` (`AmoebaVertexProperty`): one per key, cardinality `single`; another cardinality fails
+  `VertexProperty.Exceptions.multiPropertiesNotSupported`. It holds the value it had when read or set. It has no
+  meta-properties: `properties()` is empty, and `property(k, v)` (or key-values given with a vertex property) fails
+  `VertexProperty.Exceptions.metaPropertiesNotSupported`. Its id is the list `[vertex id, key]`, unique and of types
+  every TinkerPop serializer carries.
+- Null values: TinkerPop 3.8 has no exception refusing them for a provider without null values. As its structure
+  tests and TinkerGraph expect, a null value is no value: `addVertex("k", null)` sets no property `k`, and
+  `property("k", null)` removes `k` and returns the empty property.
+- AmoebaGraph's size limits (`IdTooLarge`, `LabelTooLarge`, `PropertyKeyTooLarge`, `PropertyValueTooLarge`), checked
+  when a write is buffered, fail it at once as an `IllegalArgumentException` with AmoebaGraph's message and its error
+  as the cause. A value of a type the encoding refuses fails `Property.Exceptions.dataTypeOfPropertyValueNotSupported`.
+- `graph.vertices()` with no ids walks every vertex (`foreachVertex`) through a `WalkIterator`; with ids (values or
+  vertices), it reads each (`getVertex`), in order, skipping absent ones and ids of unsupported types. Properties are
+  read when asked for (`vertexProperty`, `vertexProperties`), not with the vertex.
+- `compute()` and `variables()` fail TinkerPop's not-supported exceptions.
+
+**Transactions.** `graph.tx()` (`AmoebaTransaction`) is TinkerPop's thread-local transaction
+(`AbstractThreadLocalTransaction`): each thread has at most one open `GraphTransaction`, opened on its first read or
+write (TinkerPop's default read-write behaviour, `AUTO`) and ended by `commit()` or `rollback()`, after which the next
+use opens a new one. A traversal therefore sees its own writes, and one TinkerPop transaction commits as one AmoebaGraph
+transaction.
+
+- **A commit without writes discards the transaction.** A `GraphTransaction` that only read validates its reads when
+  committed and can fail `ReadConflict`; a read-only traversal failing that way would surprise a TinkerPop
+  application, and its reads gain nothing from the validation. Every write through the provider marks the thread's
+  transaction as writing; a commit of one that was not marked drops it. This also keeps read sets from growing over a
+  long read-only session.
+- A commit with writes waits for `GraphTransaction.commit()` (`Blocking`). Any failure is thrown as a TinkerPop
+  `TransactionException` with AmoebaGraph's message and its error as the cause, so an application can recognise
+  `ReadConflict` and `TooManyCollisions` (nothing committed: run the work again) and `CommitOutcomeUnknown` (it may
+  have committed). There is no automatic rerun: a traversal may have had effects outside the graph. The transaction has
+  ended either way.
+- `rollback()` drops the transaction: nothing has been written to Aspen before the commit.
+- Threaded transactions (`createThreadedTx`) are not supported.
+- **Blocking.** The Structure API is synchronous and AmoebaGraph's is asynchronous: every call blocks its thread on
+  AmoebaGraph's futures. It must never be made on the Aspen client's execution context (`client.clientContext`), as
+  from a callback of one of AmoebaGraph's futures: the work that would complete the future waits behind it.
+
+### Features
+
+`AmoebaFeatures` declares exactly what is supported:
+
+- Graph: transactions and persistence on; concurrent access on (several graph instances over one database, in one
+  process or many, as AmoebaGraph supports); threaded transactions, `GraphComputer` and variables off. I/O and
+  orderability semantics are TinkerPop's defaults (on).
+- Vertices: adding and removing vertices and properties on; multi-properties and meta-properties off; every key's
+  cardinality is `single`. Null property values off.
+- Ids, for vertices and edges: user-supplied, numeric, string and UUID ids on; custom and any ids off; `willAllowId` is
+  `IdCodec.isSupported`. Vertex properties take no supplied ids (every id flag off).
+- Edges: adding and removing edges and properties on; the same id flags.
+- Property value types, for vertex and edge properties alike, as `ValueCodec` encodes them: boolean, byte, integer,
+  long, float, double, string, byte array, map, uniform and mixed list values on; the other array types and
+  serializable values off. (TinkerPop 3.8 has no `supportsCharValues`; `Character` is refused by the encoding.)
 
 ## Reads and walks
 
