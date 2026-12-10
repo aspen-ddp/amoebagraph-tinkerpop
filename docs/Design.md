@@ -213,6 +213,14 @@ separate class loader. `netty-all` 4.2 also brings modules 4.1's did not (HTTP/3
 protobuf codecs); nothing else on the class path changes. A Netty module added to the build later goes into the
 override list too.
 
+**Opening from a configuration.** `GraphFactory.open(conf)` with `gremlin.graph` set to
+`io.github.aspen_ddp.amoebagraph_tinkerpop.AmoebaTinkerGraph` reaches the companion's `open(Configuration)` (Scala's
+static forwarder). Keys: `amoebagraph.client-config`, the path of the Aspen client configuration file (required);
+`amoebagraph.database`, the database's name (required); `amoebagraph.network-cache-dir`, a directory for the Aspen
+network's cache (optional). A missing required key fails with an `IllegalArgumentException` naming it, before any I/O;
+an absent database fails `IllegalArgumentException("No AmoebaGraph database named '<name>'")`. The graph makes its own
+Aspen client, registering `GraphDatabase.typeFactories`, and `close()` shuts that client and its network down.
+
 The test JVM runs with `--enable-native-access=ALL-UNNAMED` (zstd-jni and Netty load native code) and
 `--sun-misc-unsafe-memory-access=allow` (Scala's lazy vals), which silence the JDK's warnings at startup; the server
 program will want the same.

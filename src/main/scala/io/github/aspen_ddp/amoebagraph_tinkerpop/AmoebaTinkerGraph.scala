@@ -1,9 +1,10 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop
 
 import io.github.aspen_ddp.amoebagraph.{GraphDatabase, GraphTransaction}
-import io.github.aspen_ddp.amoebagraph.error.{IdTooLarge, LabelTooLarge, PropertyKeyTooLarge, PropertyValueTooLarge}
+import io.github.aspen_ddp.amoebagraph.error.{NoSuchDatabase, IdTooLarge, LabelTooLarge, PropertyKeyTooLarge, PropertyValueTooLarge}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.codec.{IdCodec, ValueCodec}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.impl.{Blocking, WalkIterator}
+import io.github.aspen_ddp.aspen.cmdline.ClientSession
 import org.apache.commons.configuration2.{BaseConfiguration, Configuration}
 import org.apache.tinkerpop.gremlin.process.computer.GraphComputer
 import org.apache.tinkerpop.gremlin.process.traversal.TraversalStrategies
@@ -11,6 +12,7 @@ import org.apache.tinkerpop.gremlin.structure.{Edge, Element, Graph, Transaction
 import org.apache.tinkerpop.gremlin.structure.util.{CloseableIterator, ElementHelper, StringFactory}
 
 import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 
 /** A TinkerPop graph over an AmoebaGraph database.
@@ -124,7 +126,46 @@ object AmoebaTinkerGraph:
   def open(db: GraphDatabase): AmoebaTinkerGraph =
     val conf = new BaseConfiguration()
     conf.setProperty(Graph.GRAPH, classOf[AmoebaTinkerGraph].getName)
+    conf.setProperty(DatabaseUuidKey, db.uuid.toString)
     new AmoebaTinkerGraph(db, conf, () => ())
+
+  /** Path of the Aspen client configuration file (required) */
+  val ClientConfigKey = "amoebagraph.client-config"
+  /** Name of the AmoebaGraph database (required) */
+  val DatabaseKey = "amoebagraph.database"
+  /** Directory for the Aspen network's cache (optional) */
+  val NetworkCacheDirKey = "amoebagraph.network-cache-dir"
+  /** Informational: the UUID of the database of a graph made by `open(db)` */
+  val DatabaseUuidKey = "amoebagraph.database-uuid"
+
+  /** TinkerPop's `GraphFactory.open` calls this (a static forwarder): a graph over the named database, with an
+    * Aspen client of its own, which `close()` shuts down. A missing key fails before any I/O
+    */
+  def open(conf: Configuration): AmoebaTinkerGraph =
+    def required(key: String): String =
+      Option(conf.getString(key, null)).filter(_.nonEmpty).getOrElse:
+        throw new IllegalArgumentException(s"Missing required configuration key '$key'")
+    val clientConfig = required(ClientConfigKey)
+    val name = required(DatabaseKey)
+    val cacheDir = Option(conf.getString(NetworkCacheDirKey, null)).filter(_.nonEmpty).map(os.Path(_, os.pwd))
+
+    val session = ClientSession.open(os.Path(clientConfig, os.pwd), None)
+    val (client, network, _) = ClientSession.createAspenClient(session, cacheDir, GraphDatabase.typeFactories)
+    network.startIoThread(client)
+    val db =
+      try Blocking.await(GraphDatabase.load(client, name))
+      catch
+        case e: NoSuchDatabase =>
+          client.shutdown()
+          network.shutdown(1.second)
+          throw new IllegalArgumentException(s"No AmoebaGraph database named '$name'", e)
+        case e: Throwable =>
+          client.shutdown()
+          network.shutdown(1.second)
+          throw e
+    new AmoebaTinkerGraph(db, conf, () =>
+      client.shutdown()
+      network.shutdown(1.second))
 
   /** TinkerPop 3.8.2 has no `Graph.Exceptions.idArgsMustBeEitherIdOrElement`: an `IllegalArgumentException` as
     * earlier versions threw
