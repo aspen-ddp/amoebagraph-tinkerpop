@@ -179,7 +179,30 @@ transaction.
 
 ## Reads and walks
 
-To be written.
+AmoebaGraph's walks are push-based (`fn: A => Future[Unit]`, one element at a time). `impl.WalkIterator` makes one a
+TinkerPop `CloseableIterator`: the walk starts on the first `hasNext`, its `fn` hands the element over and returns a
+future the consumer completes when it asks for the next one, so at most one element is held and no thread waits on the
+walk's side. The walk runs on the Aspen client's context; the consumer (an application or Gremlin Server worker thread)
+blocks on the handover. Closing the iterator, or dropping it (a cleaner closes it once unreachable), fails the walk's
+pending `fn`, which ends the walk. Walks are not isolated (AmoebaGraph's semantics), which TinkerPop does not require.
+
+**Label walks.** `strategy.AmoebaGraphStepStrategy`, a provider optimization registered with TinkerPop's default
+strategies for `AmoebaTinkerGraph` (in its companion), replaces each graph step (`g.V()`, `g.E()`) with a
+`strategy.AmoebaGraphStep` and folds into it the `has` steps that follow (passing over no-op barriers; `hasId` becomes
+the step's ids), modelled on TinkerGraph's `TinkerGraphStepStrategy` and `TinkerGraphStep`. The step's iterator:
+
+- with ids, the elements of those ids (`graph.vertices(ids)`, `graph.edges(ids)`);
+- else, if a folded container is on `T.label` with `eq` or `within` (`hasLabel(x)`, `hasLabel(x, y)`,
+  `has(T.label, within(...))`), the label walks of its labels, one label after another
+  (`foreachVertexWithLabel`, `foreachEdgeWithLabel`); the first such container chooses;
+- else the full walk (`foreachVertex`, `foreachEdge`).
+
+Every folded container still filters what the iterator yields, so the results are those of the traversal without the
+strategy; only the walk changes. Other predicates on the label (`neq`, `without`, text predicates) and property `has`
+steps walk every element and filter: there are no property indexes. Unlike TinkerGraph's step, which copies its
+matches into a list, the iterator is lazy over the walk: a traversal that stops early (`limit()`) ends the walk when
+the traversal closes its steps, and the step closes its previous iterator when it supplies another or is reset.
+Not applied on a `GraphComputer` (not supported).
 
 ## Server
 
@@ -230,16 +253,18 @@ and `"1"` and `1` are different ids.
 |---|---|---|
 | `GraphTest` | `shouldIterate{Vertices,Edges}WithNumericIdSupportUsing{String,Float,Double}Representation(s)` (12) | needs design decision: a numeric id is not found by its string or floating point form (an id keeps its type) |
 | `GraphTest` | `shouldIterate{Vertices,Edges}WithUuidIdSupportUsingStringRepresentation(s)` (4) | needs design decision: a UUID id is not found by its string form (an id keeps its type) |
-| `io.IoEdgeTest`, `[graphson-v1]` and `[graphson-v2]` | `shouldReadWriteEdge`, `shouldReadWriteDetachedEdge`, `shouldReadWriteDetachedEdgeAsReference` | needs design decision: untyped GraphSON reads ids back as strings, and an id is not found by its string form |
+| `io.IoEdgeTest`, `[graphson-v1]` and `[graphson-v2]` | `shouldReadWriteEdge`, `shouldReadWriteDetachedEdge`, `shouldReadWriteDetachedEdgeAsReference` | needs design decision: the test looks an element up by `id().toString()`; a UUID id is not found by its string form |
 | `io.IoVertexTest`, `[graphson-v1]` and `[graphson-v2]` | `shouldReadWriteVertexNoEdges`, `shouldReadWriteDetachedVertexNoEdges`, `shouldReadWriteDetachedVertexAsReferenceNoEdges`, `shouldReadWriteVertexWith{OUT,IN,BOTH}Edges` | the same |
 | `io.IoGraphTest`, `[gryo-v3]` (both Gryo versions) | `shouldReadWrite{Modern,Classic}`, `shouldReadWrite{Modern,Classic}ToFileWithHelpers`, `shouldMigrate{Modern,Classic}Graph` | needs design decision: integral ids are stored as Long, so the toy graphs' Integer ids read back as Long |
 
-**Mixin forwarders.** The build compiles with `-Xmixin-force-forwarders:false`. By default Scala 3 gives a class a
-forwarder for every Java default method it inherits, and with it lists the default's interface (`Property`, `Element`)
-among the class's interfaces, before the one it extends. Jackson chooses a GraphSON serializer by the first interface
-it knows, so `AmoebaVertexProperty` was written as a plain `Property`: no id and no label.
-
 ## Operational requirements
+
+**Mixin forwarders.** The build compiles with `-Xmixin-force-forwarders:false`, and must keep it. By default Scala 3
+gives a class a forwarder for every Java default method it inherits, and with it lists the default's interface
+(`Property`, `Element`) among the class's interfaces, before the one it extends. Jackson chooses a GraphSON serializer
+by the first interface it knows, so `AmoebaVertexProperty` was written as a plain `Property`: no id and no label.
+`ElementInterfacesSuite` pins it: each element class lists exactly its one TinkerPop interface, and a vertex property
+round trips through GraphSON v3 with its id and label.
 
 **Netty.** Aspen uses Netty 4.2.19; Gremlin Server 3.8.2 and its driver bring Netty 4.1.137 (through `netty-all`).
 `build.sbt` forces every Netty module to Aspen's version (`nettyVersion`, in `dependencyOverrides`), `netty-all`

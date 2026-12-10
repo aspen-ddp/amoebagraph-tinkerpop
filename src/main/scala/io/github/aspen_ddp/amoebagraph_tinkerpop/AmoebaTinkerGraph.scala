@@ -4,6 +4,7 @@ import io.github.aspen_ddp.amoebagraph.{GraphDatabase, GraphTransaction}
 import io.github.aspen_ddp.amoebagraph.error.{NoSuchDatabase, IdTooLarge, LabelTooLarge, PropertyKeyTooLarge, PropertyValueTooLarge}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.codec.{IdCodec, ValueCodec}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.impl.{Blocking, WalkIterator}
+import io.github.aspen_ddp.amoebagraph_tinkerpop.strategy.AmoebaGraphStepStrategy
 import io.github.aspen_ddp.aspen.cmdline.ClientSession
 import org.apache.commons.configuration2.{BaseConfiguration, Configuration}
 import org.apache.tinkerpop.gremlin.process.computer.GraphComputer
@@ -245,14 +246,15 @@ object AmoebaTinkerGraph:
     "needs design decision: a numeric id is not found by its string or floating point form (an id keeps its type)"
   final val UuidIdByString = "needs design decision: a UUID id is not found by its string form (an id keeps its type)"
   final val UntypedGraphSONIds =
-    "needs design decision: untyped GraphSON reads ids back as strings, and an id is not found by its string form"
+    "needs design decision: the test looks an element up by id().toString(); a UUID id is not found by its string form"
   final val IntegerIdsAsLong =
     "needs design decision: integral ids are stored as Long, so the toy graphs' Integer ids read back as Long"
 
-  // The provider's traversal strategies, registered once the companion loads, which every graph's construction does
-  // (the constructor is private). Task 11 adds them to TinkerPop's defaults
+  // The provider's traversal strategies, TinkerPop's defaults and AmoebaGraphStepStrategy (label walks for hasLabel),
+  // registered once the companion loads, which every graph's construction does (the constructor is private)
   TraversalStrategies.GlobalCache.registerStrategies(classOf[AmoebaTinkerGraph],
-    TraversalStrategies.GlobalCache.getStrategies(classOf[Graph]).clone())
+    TraversalStrategies.GlobalCache.getStrategies(classOf[Graph]).clone()
+      .addStrategies(AmoebaGraphStepStrategy.instance()))
 
   /** A graph over a database the application has loaded, with its own Aspen client. Closing it closes nothing else */
   def open(db: GraphDatabase): AmoebaTinkerGraph =

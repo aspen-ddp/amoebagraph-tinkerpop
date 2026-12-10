@@ -1,0 +1,128 @@
+package io.github.aspen_ddp.amoebagraph_tinkerpop.strategy
+
+import io.github.aspen_ddp.amoebagraph_tinkerpop.AmoebaTinkerGraph
+import org.apache.tinkerpop.gremlin.process.traversal.Compare
+import org.apache.tinkerpop.gremlin.process.traversal.Contains
+import org.apache.tinkerpop.gremlin.process.traversal.step.HasContainerHolder
+import org.apache.tinkerpop.gremlin.process.traversal.step.map.{GraphStep, GraphStepContract}
+import org.apache.tinkerpop.gremlin.process.traversal.step.util.HasContainer
+import org.apache.tinkerpop.gremlin.process.traversal.util.AndP
+import org.apache.tinkerpop.gremlin.structure.{Element, T, Vertex}
+import org.apache.tinkerpop.gremlin.structure.util.{CloseableIterator, StringFactory}
+
+import scala.jdk.CollectionConverters.*
+
+/** A graph step (`g.V()`, `g.E()`) with the `has` steps that followed it folded in, as TinkerGraph's `TinkerGraphStep`.
+  *
+  * Its iterator: with ids, the elements of those ids; else, if a folded container is on `T.label` with `eq` or
+  * `within`, the label walks of its labels, one after another; else the full walk. Every folded container still
+  * filters what the iterator yields. The iterator is a lazy `CloseableIterator` over the walk, so a traversal that
+  * stops early (`limit()`) ends the walk: closing the step closes it, and a step reset or re-run closes the one before
+  */
+final class AmoebaGraphStep[S, E <: Element](original: GraphStepContract[S, E])
+  extends GraphStep[S, E](original.getTraversal, original.getReturnClass, original.isStartStep,
+    Option(original.getIds).getOrElse(Array.empty[AnyRef])*)
+  with HasContainerHolder[S, E] with AutoCloseable:
+
+  if original.getIds == null then
+    ids = null
+  original.getLabels.asScala.foreach(addLabel)
+
+  private val hasContainers = new java.util.ArrayList[HasContainer]()
+  // The iterator last supplied, closed when the next is supplied or the step is reset or closed
+  private var current: CloseableIterator[E] | Null = null
+
+  setIteratorSupplier(() => supply())
+
+  /** The labels whose walks the iterator takes, or None for the ids or the full walk */
+  private[amoebagraph_tinkerpop] def labelWalk: Option[Set[String]] =
+    if ids == null || ids.nonEmpty then
+      None
+    else
+      hasContainers.asScala.iterator.filter(_.getKey == T.label.getAccessor).flatMap(AmoebaGraphStep.labels).nextOption()
+
+  private def supply(): java.util.Iterator[E] =
+    closeCurrent()
+    val graph = getTraversal.getGraph.get.asInstanceOf[AmoebaTinkerGraph]
+    val vertices = classOf[Vertex].isAssignableFrom(returnClass)
+    val elements: java.util.Iterator[? <: Element] =
+      if ids == null then
+        java.util.Collections.emptyIterator()
+      else if ids.nonEmpty then
+        if vertices then graph.vertices(ids*) else graph.edges(ids*)
+      else
+        labelWalk match
+          case Some(labels) =>
+            if vertices then graph.verticesWithLabels(labels) else graph.edgesWithLabels(labels)
+          case None =>
+            if vertices then graph.vertices() else graph.edges()
+    val filtered = new AmoebaGraphStep.Filtered[E](elements.asInstanceOf[java.util.Iterator[E]],
+      HasContainer.testAll(_, hasContainers))
+    current = filtered
+    filtered
+
+  private def closeCurrent(): Unit =
+    val c = current
+    current = null
+    if c != null then
+      c.close()
+
+  override def getHasContainers: java.util.List[HasContainer] = java.util.Collections.unmodifiableList(hasContainers)
+
+  /** An `and` is split into its parts, so each part on `T.label` can choose a walk */
+  override def addHasContainer(hasContainer: HasContainer): Unit =
+    hasContainer.getPredicate match
+      case and: AndP[?] =>
+        and.getPredicates.asScala.foreach(p => addHasContainer(new HasContainer(hasContainer.getKey, p)))
+      case _ =>
+        hasContainers.add(hasContainer)
+
+  override def reset(): Unit =
+    super.reset()
+    closeCurrent()
+
+  override def close(): Unit =
+    super.close()
+    closeCurrent()
+
+  override def toString: String =
+    if hasContainers.isEmpty then
+      super.toString
+    else if ids == null || ids.isEmpty then
+      StringFactory.stepString(this, returnClass.getSimpleName.toLowerCase, hasContainers)
+    else
+      StringFactory.stepString(this, returnClass.getSimpleName.toLowerCase, java.util.Arrays.toString(ids),
+        hasContainers)
+
+  override def hashCode(): Int = super.hashCode() ^ hasContainers.hashCode()
+
+object AmoebaGraphStep:
+
+  /** The labels a container on `T.label` admits, if it is an `eq` of a label or a `within` of labels */
+  private def labels(c: HasContainer): Option[Set[String]] =
+    val p = c.getPredicate
+    (p.getBiPredicate, p.getValue) match
+      case (Compare.eq, label: String) => Some(Set(label))
+      case (Contains.within, labels: java.util.Collection[?]) if labels.asScala.forall(_.isInstanceOf[String]) =>
+        Some(labels.asScala.map(_.asInstanceOf[String]).toSet)
+      case _ => None
+
+  /** The elements of `underlying` that pass `test`, closing `underlying` when closed */
+  private final class Filtered[E](underlying: java.util.Iterator[E], test: E => Boolean) extends CloseableIterator[E]:
+    private var lookahead: Option[E] = None
+
+    override def hasNext: Boolean =
+      while lookahead.isEmpty && underlying.hasNext do
+        val e = underlying.next()
+        if test(e) then
+          lookahead = Some(e)
+      lookahead.nonEmpty
+
+    override def next(): E =
+      if !hasNext then
+        throw new NoSuchElementException()
+      val e = lookahead.get
+      lookahead = None
+      e
+
+    override def close(): Unit = CloseableIterator.closeIterator(underlying)
