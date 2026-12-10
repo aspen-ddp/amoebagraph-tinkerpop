@@ -2,7 +2,7 @@ package io.github.aspen_ddp.amoebagraph_tinkerpop.impl
 
 import org.apache.tinkerpop.gremlin.structure.util.CloseableIterator
 
-import java.lang.ref.Cleaner
+import java.lang.ref.{Cleaner, Reference}
 import scala.concurrent.{ExecutionContext, Future, Promise}
 import scala.jdk.CollectionConverters.*
 import scala.util.control.NoStackTrace
@@ -32,8 +32,16 @@ object WalkIterator:
   private final class Facade[A](handover: Handover[A]) extends CloseableIterator[A]:
     private val cleanable = cleaner.register(this, closing(handover))
 
-    override def hasNext: Boolean = handover.hasNext
-    override def next(): A = handover.next()
+    // The fences keep this facade reachable until the call returns. Without them the JIT may treat it as unreachable
+    // once the handover is read, and a GC during a long wait in hasNext would let the cleaner close the handover under
+    // the call, ending a walk that still has elements
+    override def hasNext: Boolean =
+      try handover.hasNext
+      finally Reference.reachabilityFence(this)
+
+    override def next(): A =
+      try handover.next()
+      finally Reference.reachabilityFence(this)
     // Runs the handover's close at most once, here or by the cleaner
     override def close(): Unit = cleanable.clean()
 
