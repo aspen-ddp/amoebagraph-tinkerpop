@@ -32,6 +32,8 @@ lazy val root = (project in file(".")).
 
     // TinkerPop's suites and Netty prefer a clean JVM
     Test / fork := true,
+    // The JDK's warnings at startup: native access (zstd-jni, Netty) and sun.misc.Unsafe (Scala's lazy vals)
+    Test / javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow"),
 
     Test / testOptions += Tests.Argument(TestFrameworks.ScalaTest, "-W", "10", "5"),
     // Aspen's builds silence its logging with a Tests.Setup of TestLoggingConfig. A forked test JVM runs no Tests.Setup
