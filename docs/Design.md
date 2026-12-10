@@ -109,8 +109,8 @@ does (`v[1]`).
 - `VertexProperty` (`AmoebaVertexProperty`): one per key, cardinality `single`; another cardinality fails
   `VertexProperty.Exceptions.multiPropertiesNotSupported`. It holds the value it had when read or set. It has no
   meta-properties: `properties()` is empty, and `property(k, v)` (or key-values given with a vertex property) fails
-  `VertexProperty.Exceptions.metaPropertiesNotSupported`. Its id is the list `[vertex id, key]`, unique and of types
-  every TinkerPop serializer carries.
+  `VertexProperty.Exceptions.metaPropertiesNotSupported`. Its id is the list `[vertex id, key]` (an `ArrayList`: Gryo
+  registers it and not the JDK's immutable lists), unique and of types every TinkerPop serializer carries.
 - Null values: TinkerPop 3.8 has no exception refusing them for a provider without null values. As its structure
   tests and TinkerGraph expect, a null value is no value: `addVertex("k", null)` sets no property `k`, and
   `property("k", null)` removes `k` and returns the empty property.

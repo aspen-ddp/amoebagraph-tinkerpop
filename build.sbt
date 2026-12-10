@@ -16,6 +16,11 @@ lazy val root = (project in file(".")).
     homepage     := Some(url("https://github.com/aspen-ddp/amoebagraph-tinkerpop")),
 
     scalacOptions ++= Seq("-feature", "-deprecation"),
+    // No forwarders for the Java default methods a class inherits (Scala 3 makes them by default). A forwarder makes
+    // the class list the default's interface (Property, Element) before the one it extends (VertexProperty), and
+    // Jackson, choosing a GraphSON serializer by the first interface it knows, then writes a vertex property as a
+    // plain property: no id, no label
+    scalacOptions += "-Xmixin-force-forwarders:false",
 
     // scaffeine, scribe, scopt, os-lib and the like come with Aspen, in the versions it uses
     libraryDependencies ++= Seq(

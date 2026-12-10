@@ -12,7 +12,8 @@ import java.util.Collections
 final class AmoebaVertexProperty[V](vertex: AmoebaVertex, propertyKey: String, propertyValue: V)
   extends VertexProperty[V]:
 
-  override def id(): AnyRef = java.util.List.of(vertex.id(), propertyKey)
+  /** An `ArrayList`: Gryo registers it, and not the JDK's immutable lists */
+  override def id(): AnyRef = java.util.ArrayList[AnyRef](java.util.Arrays.asList(vertex.id(), propertyKey))
 
   override def key(): String = propertyKey
 
