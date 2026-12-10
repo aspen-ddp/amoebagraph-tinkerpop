@@ -40,7 +40,9 @@ Package root: `src/main/scala/io/github/aspen_ddp/amoebagraph_tinkerpop/`
 
 Tests, in `src/test/scala/io/github/aspen_ddp/amoebagraph_tinkerpop/`: `BlockingAspen` (a real-threaded in-memory
 Aspen that application threads may block on; `BlockingAspen.shared` for the conformance suites), `BoundarySuite`, a
-suite per part, and `conformance/` (`AmoebaGraphProvider`, `StructureSuite`, `FeatureSuite`).
+suite per part, and `conformance/` (`AmoebaGraphProvider` and `AmoebaTestGraphs`, `FeatureSuite`), with the structure suite,
+`AmoebaStructureStandardTest`, in `src/test/java/.../conformance/` (a JUnit 4 runner is simplest declared in Java).
+One TinkerPop test class alone: `GREMLIN_TESTS=<its full name> sbt 'testOnly *AmoebaStructureStandardTest'`.
 
 ## Building and Testing
 - `sbt test`, or `sbt 'testOnly *TestName -- -z "test substring"'` for one ScalaTest test

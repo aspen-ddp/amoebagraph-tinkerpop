@@ -54,6 +54,12 @@ lazy val root = (project in file(".")).
     Test / fork := true,
     // The JDK's warnings at startup: native access (zstd-jni, Netty) and sun.misc.Unsafe (Scala's lazy vals)
     Test / javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow"),
+    // TinkerPop's suites load their graph data with Gryo, whose Kryo reflects into the JDK's classes: the openings
+    // TinkerPop's own build gives its tests on JDK 17 and later (its jdk17JvmArgs)
+    Test / javaOptions ++= Seq(
+      "java.io", "java.nio", "sun.nio.cs", "java.lang", "java.lang.invoke", "java.lang.reflect", "java.util",
+      "java.util.concurrent", "java.util.concurrent.atomic", "java.net",
+    ).map(p => s"--add-opens=java.base/$p=ALL-UNNAMED"),
 
     Test / testOptions += Tests.Argument(TestFrameworks.ScalaTest, "-W", "10", "5"),
     // Aspen's builds silence its logging with a Tests.Setup of TestLoggingConfig. A forked test JVM runs no Tests.Setup

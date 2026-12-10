@@ -22,6 +22,128 @@ import scala.jdk.CollectionConverters.*
   * so they must never be made on the Aspen client's own execution context (docs/Design.md, "Elements and
   * transactions").
   */
+@Graph.OptIn(Graph.OptIn.SUITE_STRUCTURE_STANDARD)
+// Each opt-out is listed, with its reason, in docs/Design.md, "Conformance"
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateVerticesWithNumericIdSupportUsingStringRepresentation",
+  reason = AmoebaTinkerGraph.NumericIdByOtherForm)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateVerticesWithNumericIdSupportUsingStringRepresentations",
+  reason = AmoebaTinkerGraph.NumericIdByOtherForm)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateVerticesWithNumericIdSupportUsingFloatRepresentation",
+  reason = AmoebaTinkerGraph.NumericIdByOtherForm)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateVerticesWithNumericIdSupportUsingFloatRepresentations",
+  reason = AmoebaTinkerGraph.NumericIdByOtherForm)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateVerticesWithNumericIdSupportUsingDoubleRepresentation",
+  reason = AmoebaTinkerGraph.NumericIdByOtherForm)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateVerticesWithNumericIdSupportUsingDoubleRepresentations",
+  reason = AmoebaTinkerGraph.NumericIdByOtherForm)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateVerticesWithUuidIdSupportUsingStringRepresentation",
+  reason = AmoebaTinkerGraph.UuidIdByString)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateVerticesWithUuidIdSupportUsingStringRepresentations",
+  reason = AmoebaTinkerGraph.UuidIdByString)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateEdgesWithNumericIdSupportUsingStringRepresentation",
+  reason = AmoebaTinkerGraph.NumericIdByOtherForm)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateEdgesWithNumericIdSupportUsingStringRepresentations",
+  reason = AmoebaTinkerGraph.NumericIdByOtherForm)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateEdgesWithNumericIdSupportUsingFloatRepresentation",
+  reason = AmoebaTinkerGraph.NumericIdByOtherForm)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateEdgesWithNumericIdSupportUsingFloatRepresentations",
+  reason = AmoebaTinkerGraph.NumericIdByOtherForm)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateEdgesWithNumericIdSupportUsingDoubleRepresentation",
+  reason = AmoebaTinkerGraph.NumericIdByOtherForm)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateEdgesWithNumericIdSupportUsingDoubleRepresentations",
+  reason = AmoebaTinkerGraph.NumericIdByOtherForm)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateEdgesWithUuidIdSupportUsingStringRepresentation",
+  reason = AmoebaTinkerGraph.UuidIdByString)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.GraphTest",
+  method = "shouldIterateEdgesWithUuidIdSupportUsingStringRepresentations",
+  reason = AmoebaTinkerGraph.UuidIdByString)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoEdgeTest",
+  method = "shouldReadWriteEdge", specific = "graphson-v1",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoEdgeTest",
+  method = "shouldReadWriteEdge", specific = "graphson-v2",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoEdgeTest",
+  method = "shouldReadWriteDetachedEdge", specific = "graphson-v1",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoEdgeTest",
+  method = "shouldReadWriteDetachedEdge", specific = "graphson-v2",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoEdgeTest",
+  method = "shouldReadWriteDetachedEdgeAsReference", specific = "graphson-v1",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoEdgeTest",
+  method = "shouldReadWriteDetachedEdgeAsReference", specific = "graphson-v2",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoVertexTest",
+  method = "shouldReadWriteVertexNoEdges", specific = "graphson-v1",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoVertexTest",
+  method = "shouldReadWriteVertexNoEdges", specific = "graphson-v2",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoVertexTest",
+  method = "shouldReadWriteDetachedVertexNoEdges", specific = "graphson-v1",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoVertexTest",
+  method = "shouldReadWriteDetachedVertexNoEdges", specific = "graphson-v2",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoVertexTest",
+  method = "shouldReadWriteDetachedVertexAsReferenceNoEdges", specific = "graphson-v1",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoVertexTest",
+  method = "shouldReadWriteDetachedVertexAsReferenceNoEdges", specific = "graphson-v2",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoVertexTest",
+  method = "shouldReadWriteVertexWithOUTEdges", specific = "graphson-v1",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoVertexTest",
+  method = "shouldReadWriteVertexWithOUTEdges", specific = "graphson-v2",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoVertexTest",
+  method = "shouldReadWriteVertexWithINEdges", specific = "graphson-v1",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoVertexTest",
+  method = "shouldReadWriteVertexWithINEdges", specific = "graphson-v2",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoVertexTest",
+  method = "shouldReadWriteVertexWithBOTHEdges", specific = "graphson-v1",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoVertexTest",
+  method = "shouldReadWriteVertexWithBOTHEdges", specific = "graphson-v2",
+  reason = AmoebaTinkerGraph.UntypedGraphSONIds)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoGraphTest",
+  method = "shouldReadWriteModern", specific = "gryo-v3",
+  reason = AmoebaTinkerGraph.IntegerIdsAsLong)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoGraphTest",
+  method = "shouldReadWriteModernToFileWithHelpers", specific = "gryo-v3",
+  reason = AmoebaTinkerGraph.IntegerIdsAsLong)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoGraphTest",
+  method = "shouldReadWriteClassic", specific = "gryo-v3",
+  reason = AmoebaTinkerGraph.IntegerIdsAsLong)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoGraphTest",
+  method = "shouldReadWriteClassicToFileWithHelpers", specific = "gryo-v3",
+  reason = AmoebaTinkerGraph.IntegerIdsAsLong)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoGraphTest",
+  method = "shouldMigrateModernGraph", specific = "gryo-v3",
+  reason = AmoebaTinkerGraph.IntegerIdsAsLong)
+@Graph.OptOut(test = "org.apache.tinkerpop.gremlin.structure.io.IoGraphTest",
+  method = "shouldMigrateClassicGraph", specific = "gryo-v3",
+  reason = AmoebaTinkerGraph.IntegerIdsAsLong)
 final class AmoebaTinkerGraph private (val db: GraphDatabase, conf: Configuration, onClose: () => Unit) extends Graph:
 
   private val transaction = new AmoebaTransaction(this)
@@ -117,6 +239,16 @@ final class AmoebaTinkerGraph private (val db: GraphDatabase, conf: Configuratio
   override def toString: String = StringFactory.graphString(this, s"amoebagraph ${db.uuid}")
 
 object AmoebaTinkerGraph:
+  // Reasons of the conformance opt-outs (docs/Design.md, "Conformance"). Each needs a design decision: TinkerPop's
+  // tests expect ids found by another form of themselves, where the provider keeps an id's type (Identifiers)
+  final val NumericIdByOtherForm =
+    "needs design decision: a numeric id is not found by its string or floating point form (an id keeps its type)"
+  final val UuidIdByString = "needs design decision: a UUID id is not found by its string form (an id keeps its type)"
+  final val UntypedGraphSONIds =
+    "needs design decision: untyped GraphSON reads ids back as strings, and an id is not found by its string form"
+  final val IntegerIdsAsLong =
+    "needs design decision: integral ids are stored as Long, so the toy graphs' Integer ids read back as Long"
+
   // The provider's traversal strategies, registered once the companion loads, which every graph's construction does
   // (the constructor is private). Task 11 adds them to TinkerPop's defaults
   TraversalStrategies.GlobalCache.registerStrategies(classOf[AmoebaTinkerGraph],
@@ -127,6 +259,12 @@ object AmoebaTinkerGraph:
     val conf = new BaseConfiguration()
     conf.setProperty(Graph.GRAPH, classOf[AmoebaTinkerGraph].getName)
     conf.setProperty(DatabaseUuidKey, db.uuid.toString)
+    new AmoebaTinkerGraph(db, conf, () => ())
+
+  /** As `open(db)`, the graph's `configuration()` being `conf`, as given: for a factory of the application's own that
+    * `GraphFactory.open` reaches (its `gremlin.graph`) and that loads the database itself
+    */
+  def open(db: GraphDatabase, conf: Configuration): AmoebaTinkerGraph =
     new AmoebaTinkerGraph(db, conf, () => ())
 
   /** Path of the Aspen client configuration file (required) */

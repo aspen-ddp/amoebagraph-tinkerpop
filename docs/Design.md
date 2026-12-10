@@ -89,6 +89,8 @@ A String payload that is not well-formed UTF-8 decodes as the raw `byte[]`.
 client (which registers `GraphDatabase.typeFactories`). Closing it rolls back the calling thread's transaction and
 closes nothing else; nothing durable is shut down (crash-only). The constructor is private, so the companion, which
 registers the provider's traversal strategies with TinkerPop, has always loaded before a graph exists.
+`open(db, conf)` is the same with `conf` as the graph's `configuration()`, for an application's own factory that
+`GraphFactory.open` reaches (the conformance suites' `AmoebaTestGraphs` is one).
 
 **Handles.** A TinkerPop `Vertex` (`AmoebaVertex`) is a light handle, its id and label, bound to the graph and not to a
 transaction. Every read and write through it goes through the calling thread's transaction, opened if none is. So a
@@ -200,7 +202,42 @@ Groovy itself (`org.apache.groovy`) fails too (`GremlinExecutor` loads `GroovySc
 
 ## Conformance
 
-To be written.
+TinkerPop's structure suite (`StructureStandardSuite`, from `gremlin-test` 3.8.2) runs against the provider as
+`conformance.AmoebaStructureStandardTest`, a JUnit 4 test run through `junit-interface`; `AmoebaTinkerGraph` opts in
+(`@Graph.OptIn(SUITE_STRUCTURE_STANDARD)`). The suite runs with the declared `Features` and the opt-outs below, and
+nothing else is excluded: tests needing a feature declared off are skipped by TinkerPop itself.
+
+`conformance.AmoebaGraphProvider`, modelled on TinkerGraph's `TinkerGraphProvider`, gives the suite its graphs. Each
+is a database of the test JVM's one in-memory Aspen (`BlockingAspen.shared`), named in the graph's configuration by
+the graph's name, test class and test method. Opening a configuration whose database is not known creates a new one;
+`clear` forgets it, so the next graph of those names is a new, empty database. Nothing is ever deleted, and a test
+that closes its graph and opens one again from the same names (`shouldPersistDataOnClose`) finds its data. The
+configuration's `gremlin.graph` is `AmoebaTestGraphs`, whose static `open(Configuration)` (`GraphFactory.open`)
+returns `AmoebaTinkerGraph.open(db, conf)`, so tests that open graphs through `GraphFactory` get the same graphs.
+`convertId` gives the suite's ids as `Long`, as TinkerGraph's `LONG` id manager does.
+
+Running it needs, in the test JVM, the `--add-opens` TinkerPop's own build gives its tests on JDK 17 and later
+(`build.sbt`): Gryo's Kryo, which loads the suites' data, reflects into the JDK's classes. One run of the suite takes
+about 8 minutes (1254 tests, every one a new database).
+
+**Opt-outs.** Every opt-out is an `@Graph.OptOut` on `AmoebaTinkerGraph`, with its reason. All of today's need a
+design decision, and are recorded as such: TinkerPop's tests expect an id to be found by another form of itself,
+where this provider keeps an id's type (Identifiers). TinkerGraph meets them by choosing its id manager per test
+(`TinkerGraphProvider.selectIdMakerFromTest`); one AmoebaGraph database declares numeric, string and UUID ids at once,
+and `"1"` and `1` are different ids.
+
+| Test | Methods | Reason |
+|---|---|---|
+| `GraphTest` | `shouldIterate{Vertices,Edges}WithNumericIdSupportUsing{String,Float,Double}Representation(s)` (12) | needs design decision: a numeric id is not found by its string or floating point form (an id keeps its type) |
+| `GraphTest` | `shouldIterate{Vertices,Edges}WithUuidIdSupportUsingStringRepresentation(s)` (4) | needs design decision: a UUID id is not found by its string form (an id keeps its type) |
+| `io.IoEdgeTest`, `[graphson-v1]` and `[graphson-v2]` | `shouldReadWriteEdge`, `shouldReadWriteDetachedEdge`, `shouldReadWriteDetachedEdgeAsReference` | needs design decision: untyped GraphSON reads ids back as strings, and an id is not found by its string form |
+| `io.IoVertexTest`, `[graphson-v1]` and `[graphson-v2]` | `shouldReadWriteVertexNoEdges`, `shouldReadWriteDetachedVertexNoEdges`, `shouldReadWriteDetachedVertexAsReferenceNoEdges`, `shouldReadWriteVertexWith{OUT,IN,BOTH}Edges` | the same |
+| `io.IoGraphTest`, `[gryo-v3]` (both Gryo versions) | `shouldReadWrite{Modern,Classic}`, `shouldReadWrite{Modern,Classic}ToFileWithHelpers`, `shouldMigrate{Modern,Classic}Graph` | needs design decision: integral ids are stored as Long, so the toy graphs' Integer ids read back as Long |
+
+**Mixin forwarders.** The build compiles with `-Xmixin-force-forwarders:false`. By default Scala 3 gives a class a
+forwarder for every Java default method it inherits, and with it lists the default's interface (`Property`, `Element`)
+among the class's interfaces, before the one it extends. Jackson chooses a GraphSON serializer by the first interface
+it knows, so `AmoebaVertexProperty` was written as a plain `Property`: no id and no label.
 
 ## Operational requirements
 
@@ -223,4 +260,4 @@ Aspen client, registering `GraphDatabase.typeFactories`, and `close()` shuts tha
 
 The test JVM runs with `--enable-native-access=ALL-UNNAMED` (zstd-jni and Netty load native code) and
 `--sun-misc-unsafe-memory-access=allow` (Scala's lazy vals), which silence the JDK's warnings at startup; the server
-program will want the same.
+program will want the same. The tests' JVM also opens `java.base` packages to Gryo (see Conformance).
