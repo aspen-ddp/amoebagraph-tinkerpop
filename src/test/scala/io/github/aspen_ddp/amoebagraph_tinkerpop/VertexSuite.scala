@@ -143,5 +143,21 @@ class VertexSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll:
     graph.vertices().asScala.map(_.id().asInstanceOf[java.lang.Long].longValue).toSet shouldBe (1L to 50L).toSet
     // Ids and vertices, absent ones skipped
     val two = graph.vertices(Integer.valueOf(2)).next()
-    graph.vertices(two, Integer.valueOf(3), Integer.valueOf(99)).asScala.map(_.id()).toList shouldBe
+    graph.vertices(Integer.valueOf(2), Integer.valueOf(3), Integer.valueOf(99)).asScala.map(_.id()).toList shouldBe
       List(java.lang.Long.valueOf(2L), java.lang.Long.valueOf(3L))
+    graph.vertices(two, graph.vertices(Integer.valueOf(3)).next()).asScala.map(_.id()).toList shouldBe
+      List(java.lang.Long.valueOf(2L), java.lang.Long.valueOf(3L))
+    // A mix of elements and plain ids
+    val e = the[IllegalArgumentException] thrownBy graph.vertices(two, Integer.valueOf(3))
+    e.getMessage shouldBe AmoebaTinkerGraph.idArgsMustBeEitherIdOrElement()
+      .getMessage
+
+  test("verticesWithLabels walks its labels in turn"):
+    val graph = newGraph()
+    graph.addVertex(T.id, "a", T.label, "person")
+    graph.addVertex(T.id, "b", T.label, "software")
+    graph.addVertex(T.id, "c", T.label, "person")
+    graph.addVertex(T.id, "d", T.label, "other")
+    graph.tx().commit()
+    graph.verticesWithLabels(Set("person", "software")).asScala.map(_.id()).toSet shouldBe Set("a", "b", "c")
+    graph.verticesWithLabels(Set("none")).hasNext shouldBe false

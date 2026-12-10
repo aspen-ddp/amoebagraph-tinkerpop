@@ -7,7 +7,7 @@ import io.github.aspen_ddp.amoebagraph_tinkerpop.impl.{Blocking, WalkIterator}
 import org.apache.commons.configuration2.{BaseConfiguration, Configuration}
 import org.apache.tinkerpop.gremlin.process.computer.GraphComputer
 import org.apache.tinkerpop.gremlin.process.traversal.TraversalStrategies
-import org.apache.tinkerpop.gremlin.structure.{Edge, Graph, Transaction, Vertex}
+import org.apache.tinkerpop.gremlin.structure.{Edge, Element, Graph, Transaction, Vertex}
 import org.apache.tinkerpop.gremlin.structure.util.{CloseableIterator, ElementHelper, StringFactory}
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -67,12 +67,29 @@ final class AmoebaTinkerGraph private (val db: GraphDatabase, conf: Configuratio
     if vertexIds == null || vertexIds.isEmpty then
       WalkIterator[Vertex](fn => t.foreachVertex(v => fn(AmoebaVertex(this, v.id, v.label))))
     else
+      AmoebaTinkerGraph.checkIdArgs(vertexIds)
       val found = vertexIds.flatMap(IdCodec.toGraphId).flatMap: gid =>
         Blocking.await(t.getVertex(gid)).map(v => AmoebaVertex(this, v.id, v.label): Vertex)
       WalkIterator.ofSeq(found)
 
+  /** The edges with any of the labels, by AmoebaGraph's label trees, one label after another */
+  private[amoebagraph_tinkerpop] def edgesWithLabels(labels: Set[String]): CloseableIterator[Edge] =
+    val t = gtx
+    WalkIterator[Edge]: fn =>
+      labels.toList.foldLeft(Future.unit): (walked, label) =>
+        walked.flatMap(_ => t.foreachEdgeWithLabel(label)(e => fn(AmoebaEdge(this, e))))(
+          using ExecutionContext.parasitic)
+
+  /** As `vertices`: no ids, every edge; ids (values or edges), each that exists, in order */
   override def edges(edgeIds: AnyRef*): java.util.Iterator[Edge] =
-    throw new UnsupportedOperationException("edges: Task 8")
+    val t = gtx
+    if edgeIds == null || edgeIds.isEmpty then
+      WalkIterator[Edge](fn => t.foreachEdge(e => fn(AmoebaEdge(this, e))))
+    else
+      AmoebaTinkerGraph.checkIdArgs(edgeIds)
+      val found = edgeIds.flatMap(IdCodec.toGraphId).flatMap: gid =>
+        Blocking.await(t.getEdge(gid)).map(e => AmoebaEdge(this, e): Edge)
+      WalkIterator.ofSeq(found)
 
   override def tx(): Transaction = transaction
 
@@ -108,6 +125,23 @@ object AmoebaTinkerGraph:
     val conf = new BaseConfiguration()
     conf.setProperty(Graph.GRAPH, classOf[AmoebaTinkerGraph].getName)
     new AmoebaTinkerGraph(db, conf, () => ())
+
+  /** TinkerPop 3.8.2 has no `Graph.Exceptions.idArgsMustBeEitherIdOrElement`: an `IllegalArgumentException` as
+    * earlier versions threw
+    */
+  def idArgsMustBeEitherIdOrElement(): IllegalArgumentException =
+    new IllegalArgumentException("Provided ids must be either all ids or all elements, not a mixture of both")
+
+  /** TinkerPop 3.8.2 has no `Graph.Exceptions.elementNotFound`: a `NoSuchElementException` with the message earlier
+    * versions had
+    */
+  def vertexNotFound(id: AnyRef): java.util.NoSuchElementException =
+    new java.util.NoSuchElementException(s"The Vertex with id $id of type ${id.getClass.getSimpleName} does not exist in the graph")
+
+  /** Ids are all elements or all plain ids, as TinkerPop expects */
+  private[amoebagraph_tinkerpop] def checkIdArgs(ids: Seq[AnyRef]): Unit =
+    if ids.exists(_.isInstanceOf[Element]) && !ids.forall(_.isInstanceOf[Element]) then
+      throw AmoebaTinkerGraph.idArgsMustBeEitherIdOrElement()
 
   /** AmoebaGraph's size errors as TinkerPop's for an illegal argument, with AmoebaGraph's message and error */
   private[amoebagraph_tinkerpop] def sized[A](write: => A): A =

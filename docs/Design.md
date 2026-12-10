@@ -120,6 +120,21 @@ does (`v[1]`).
 - `graph.vertices()` with no ids walks every vertex (`foreachVertex`) through a `WalkIterator`; with ids (values or
   vertices), it reads each (`getVertex`), in order, skipping absent ones and ids of unsupported types. Properties are
   read when asked for (`vertexProperty`, `vertexProperties`), not with the vertex.
+- Ids passed to `graph.vertices(...)` and `graph.edges(...)` are all elements or all plain ids; a mixture fails an
+  `IllegalArgumentException` (TinkerPop 3.8.2 has no `Graph.Exceptions.idArgsMustBeEitherIdOrElement`, so the provider
+  makes its own).
+- **Edges.** `AmoebaEdge` is a handle like the vertex's: the edge's id, label and end ids, as read, bound to the graph,
+  with the same transaction rules. A read through an edge that is gone fails `IllegalStateException`, "Edge with id …
+  was removed."; a write to it fails the commit (`EdgeNotFound`). `AmoebaProperty` is an edge's property (value as
+  read or set; `property(k, null)` removes `k`).
+- `addEdge` reads both end vertices in the transaction first and fails at once if either is absent (TinkerPop 3.8.2
+  has no `Graph.Exceptions.elementNotFound`: a `NoSuchElementException`, "The Vertex with id … does not exist in the
+  graph"). A supplied edge id in use fails `Graph.Exceptions.edgeWithIdAlreadyExists`; an unsupported id type fails
+  `Edge.Exceptions.userSuppliedIdsOfThisTypeNotSupported`; without an id, a random UUID. Edge ids are apart from
+  vertex ids. The label is required (`ElementHelper.validateLabel`).
+- `vertex.edges(direction, labels...)` and `vertex.vertices(...)` walk the vertex's edge lists (`foreachEdge`) through
+  a `WalkIterator`; a self-loop comes twice for `BOTH`. `graph.edges()` walks every edge, and with ids reads each.
+  Removing a vertex removes its edges when it commits (AmoebaGraph's durable removal).
 - `compute()` and `variables()` fail TinkerPop's not-supported exceptions.
 
 **Transactions.** `graph.tx()` (`AmoebaTransaction`) is TinkerPop's thread-local transaction
