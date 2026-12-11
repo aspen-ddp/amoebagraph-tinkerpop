@@ -1,8 +1,14 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop
 
-import io.github.aspen_ddp.amoebagraph.{DatabaseConfig, GraphDatabase}
+import io.github.aspen_ddp.amoebagraph.{DatabaseConfig, GraphDatabase, IndexState, IndexedElement, PropertyIndex, SystemTaskSuite}
 import io.github.aspen_ddp.aspen.{TestLoggingConfig, TestNetwork}
 import io.github.aspen_ddp.aspen.client.{AspenClient, PoolObjectAllocatorId}
+import io.github.aspen_ddp.aspen.common.metadata.HostId
+import io.github.aspen_ddp.aspen.common.network.ExecuteSystemTask
+import io.github.aspen_ddp.aspen.common.objects.Key
+import io.github.aspen_ddp.aspen.compute.ServiceEntry
+import io.github.aspen_ddp.aspen.compute.impl.SimpleDurableServiceExecutor
+import io.github.aspen_ddp.aspen.compute.systemtask.{SystemTaskExecutorService, SystemTaskRunner}
 import io.github.aspen_ddp.aspen.server.host.StoreThreadPool
 
 import java.util.concurrent.{Executors, LinkedBlockingQueue, ThreadPoolExecutor, TimeUnit}
@@ -17,6 +23,9 @@ import scala.concurrent.duration.*
   * own threads, as `ThreadedHostSuite` in Aspen runs them), its client on a fixed pool of daemon threads, and a daemon
   * pump calls `handleEvents` every 10 ms, which keeps the host's join ceiling renewed (a test in lockstep drives that
   * itself). The client records its own outcomes (`clientStatusCache`), so its reads see its own commits.
+  *
+  * It also runs Aspen system durable tasks (index builds, vertex cleanups) as an Aspen host would: the system task
+  * service runs, and the pump hands the tasks it dispatches to a `SystemTaskRunner`. See `awaitIndex`.
   */
 final class BlockingAspen:
   // Silences Aspen's logging, as Aspen's own builds do with a Tests.Setup, which a forked test JVM does not run
@@ -30,12 +39,29 @@ final class BlockingAspen:
   pool.allowCoreThreadTimeOut(true)
   private val ec: ExecutionContext = ExecutionContext.fromExecutorService(pool)
 
-  private val net = new TestNetwork(ec, GraphDatabase.typeFactories,
+  private val net = new TestNetwork(ec, SystemTaskExecutorService :: GraphDatabase.typeFactories,
     threading = _ => new StoreThreadPool(maxThreads = 3),
     hostOptions = TestNetwork.HostOptions(clientStatusCache = true))
 
+  // The system task service's periods are JVM-global; they stay fast for the life of this system
+  SystemTaskSuite.fastPeriods(true)
+  private val executor = new SimpleDurableServiceExecutor(client, HostId.BootstrapHostId,
+    client.backgroundTaskManager, leaseDuration = 2000.millis, renewalInterval = 200.millis,
+    minScanInterval = 40.millis, maxScanInterval = 80.millis, claimDelayPerService = 0.millis)
+  private val runner =
+    given ExecutionContext = ec
+    val statePtr = Await.result(
+      executor.servicesTkvl.get(Key(SystemTaskExecutorService.ServiceUUID))
+        .map(vs => ServiceEntry.decode(vs.get.value.bytes).statePointer), 60.seconds)
+    new SystemTaskRunner(client, statePtr, HostId.BootstrapHostId)
+
   private val pump = Executors.newSingleThreadScheduledExecutor(daemon("blocking-aspen-pump"))
-  pump.scheduleWithFixedDelay(() => net.handleEvents(), 10, 10, TimeUnit.MILLISECONDS)
+  pump.scheduleWithFixedDelay(() =>
+    net.handleEvents()
+    net.takeCapturedHostMessages().foreach:
+      case m: ExecuteSystemTask => runner.receive(m)
+      case _ => ()
+  , 10, 10, TimeUnit.MILLISECONDS)
 
   private val databases = new AtomicInteger(0)
 
@@ -57,6 +83,24 @@ final class BlockingAspen:
     Await.result(net.waitForTransactionsToComplete(), 60.seconds)
     (name, db)
 
+  /** Blocks, polling `listIndexes` every 50 ms, until the index on (label, key) of `element`s is in `state`; yields it
+    * as then listed. Fails after 120 s, naming the index and its last state. The index builds as the system task
+    * runner runs its build task
+    */
+  def awaitIndex(db: GraphDatabase, label: String, key: String, element: IndexedElement = IndexedElement.Vertex,
+                 state: IndexState = IndexState.Ready): PropertyIndex =
+    val deadline = System.nanoTime() + 120.seconds.toNanos
+    var last: Option[PropertyIndex] = None
+    while
+      last = Await.result(db.listIndexes(), 60.seconds)
+        .find(i => i.element == element && i.label == label && i.key == key)
+      !last.exists(_.state == state)
+    do
+      if System.nanoTime() > deadline then
+        throw AssertionError(s"the $element index on $label.$key is still $last, not $state")
+      Thread.sleep(50)
+    last.get
+
   /** While `drop`, every transaction message is dropped: a commit stalls, retransmitting, until it is lifted */
   def dropTransactionMessages(drop: Boolean): Unit =
     net.dropTxMessage = _ => drop
@@ -66,6 +110,9 @@ final class BlockingAspen:
     */
   def shutdown(): Unit =
     pump.shutdownNow()
+    runner.shutdown()
+    executor.shutdown()
+    SystemTaskSuite.fastPeriods(false)
     net.smgr.threading.shutdown()
     client.shutdown()
 
