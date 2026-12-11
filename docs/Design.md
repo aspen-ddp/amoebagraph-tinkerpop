@@ -231,9 +231,28 @@ YAML file and no `graphs` entries. It starts the server, then puts the one graph
 `graph` with its traversal source as `g`. The settings it sets:
 
 - `host` (default `127.0.0.1`) and `port` (default `8182`, Gremlin Server's). There is no authentication or TLS.
-  Listening on loopback keeps out other hosts only: every user and process of the host can connect, and so can a web
-  page in a local browser, as Gremlin Server checks no WebSocket `Origin`. Another host opens the server to the
-  network.
+  Listening on loopback keeps out other hosts only: every user and process of the host can connect. Another host
+  opens the server to the network. Web pages are kept out by the `Origin` check below.
+- `Origin` check. Gremlin Server checks no WebSocket `Origin`, so any web page in a browser that reaches the server (a
+  local one, for loopback) could open `ws://127.0.0.1:8182/gremlin` and read, change or delete the whole database, and
+  a DNS-rebinding page the same through a name of the attacker's resolving to the server. The channelizer puts
+  `server.OriginCheck` after Gremlin Server's HTTP aggregator, before the WebSocket handshake: an HTTP request whose
+  `Origin` header is present and not the server's own is answered 403 Forbidden, with no upgrade, and the connection
+  closed. Browsers always send `Origin` on a WebSocket handshake and a page cannot change it; other clients send none
+  (gremlinpython's aiohttp) and pass, or their own connection's (the Java driver's Netty handshaker sends
+  `http://<host>:<port>` of the URI it connected to, its host being `InetSocketAddress.getHostName` of the address
+  given, so `Cluster.build("127.0.0.1")` sends `http://localhost:<port>`). An origin is the server's own when its
+  scheme is `http`, `https`, `ws` or `wss`, it has no user, path (other than `/`), query or fragment, its port (given,
+  or the scheme's default) is the server's port, and its host is `localhost`, an IPv4 loopback address (127.0.0.0/8),
+  `::1`, the `--host` value (unless a wildcard, `0.0.0.0` or `::`), an address of one of the machine's network
+  interfaces, or the machine's name as `InetAddress.getLocalHost` gives it, plain and canonical (found once, when the
+  first connection arrives). Addresses compare in their standard form, names case-insensitively and as written: never
+  resolved, since resolving is what DNS rebinding exploits. A page with such an origin would have to be served by this
+  server, which serves none. The rule is the same whatever `--host` is. Refused: a Java driver connecting through some
+  other name of the machine (a DNS alias, or a reverse-resolved name other than the machine's own), or through a
+  forwarded port (the port in its `Origin` is not the server's); there is no option to add origins yet (`Backlog.txt`).
+  `GremlinServiceSuite`: raw handshakes with a foreign, rebinding, `null`, other-port or malformed `Origin` (403), with
+  none or the server's own (101), and the Java driver end to end.
 - `gremlinPool`, the worker pool (default 256). Every request blocks its worker on Aspen I/O, so the pool is sized as
   `amoebafs serve` sizes its NFS workers, not by the processor count.
 - `evaluationTimeout` (default 10 minutes, Gremlin Server's is 30 seconds), the longest a request may run.
@@ -244,8 +263,8 @@ YAML file and no `graphs` entries. It starts the server, then puts the one graph
   Naming only `gremlin-lang` does not keep Groovy out: Gremlin Server's script engine manager finds `gremlin-groovy`
   on the class path (below) and evaluates with it a script of that language, a script of no language (Gremlin
   Server's default is `gremlin-groovy`), and the lambdas of a traversal; each runs arbitrary code in the server. So
-  the server's channelizer is `server.GremlinLangOnlyChannelizer`, Gremlin Server's WebSocket channelizer with a
-  handler (`GremlinLangOnly`) before the op processors, which answers
+  the server's channelizer is `server.GremlinLangOnlyChannelizer`, Gremlin Server's WebSocket channelizer with
+  `OriginCheck` (above) and a handler (`GremlinLangOnly`) before the op processors, which answers
   `REQUEST_ERROR_INVALID_REQUEST_ARGUMENTS` (499) to an `eval` (a script, sessionless or in a session) whose language
   is not `gremlin-lang`, and to a `bytecode` request (a traversal) holding a lambda. A driver's traversals without
   lambdas, and `gremlin-lang` scripts, are evaluated; a `gremlin-lang` script names its traversal source with the

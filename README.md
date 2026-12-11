@@ -93,9 +93,13 @@ request commits when it succeeds; `g.tx()` (a session) spans requests until its 
 stopped by killing it.
 
 **There is no authentication or TLS.** Listening on loopback, the default, keeps out other hosts only: every user and
-process of the machine can connect and read and change the database, and so can a web page open in a local browser
-(Gremlin Server checks no WebSocket `Origin`). With `--host` another address (`0.0.0.0`, say), anyone who can reach the
-port can, and `serve` prints a warning saying so. Requests cannot reach the server's files or run code: `io()` is
+process of the machine can connect and read and change the database. With `--host` another address (`0.0.0.0`, say),
+anyone who can reach the port can, and `serve` prints a warning saying so. Web pages cannot: the server refuses (403) a
+WebSocket handshake whose `Origin` header is not the server's own, which every browser sends. Clients that send no
+`Origin` (gremlinpython) or their own connection's (the Java driver: `http://<host it connected to>:<port>`) pass when
+that host is `localhost`, a loopback or interface address of the server's machine, the `--host` name, or the machine's
+own name. A Java driver connecting through another name for the machine, or through a forwarded port (Docker's
+`-p 9000:8182`), is refused: connect by address, or to the server's own port. Requests cannot reach the server's files or run code: `io()` is
 refused, and so are Groovy scripts and lambdas.
 
 ### Java

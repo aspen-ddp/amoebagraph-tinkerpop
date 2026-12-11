@@ -51,11 +51,16 @@ object GremlinLangOnly:
     else
       None
 
-/** Gremlin Server's WebSocket channelizer with `GremlinLangOnly` before the op processors. Gremlin Server makes it by
-  * its class name (`Settings.channelizer`)
+/** Gremlin Server's WebSocket channelizer with `OriginCheck` before the WebSocket handshake and `GremlinLangOnly`
+  * before the op processors. Gremlin Server makes it by its class name (`Settings.channelizer`)
   */
 class GremlinLangOnlyChannelizer extends WebSocketChannelizer:
+  // The server's own hosts, found once: settings is set by init, before the first channel
+  private lazy val ownHosts = OriginCheck.ownHosts(settings.host)
+
   override def initChannel(ch: SocketChannel): Unit =
     super.initChannel(ch)
+    // "http-aggregator" (WebSocketChannelizer's) hands whole HTTP requests on, the handshake first among them
+    ch.pipeline().addAfter("http-aggregator", "origin-check", new OriginCheck(ownHosts, settings.port))
     // "op-selector" (AbstractChannelizer.PIPELINE_OP_SELECTOR, protected) hands requests to the op processors
     ch.pipeline().addBefore("op-selector", "gremlin-lang-only", new GremlinLangOnly)
