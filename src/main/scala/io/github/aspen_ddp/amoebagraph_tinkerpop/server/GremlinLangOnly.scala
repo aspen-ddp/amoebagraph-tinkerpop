@@ -60,7 +60,7 @@ object GremlinLangOnly:
   * before the op processors. Gremlin Server makes it by its class name (`Settings.channelizer`).
   *
   * With authentication on, Gremlin's SASL handler calls the authenticator from `channelRead`, and a check hashes a
-  * password (PBKDF2, about 0.3 s). On a Netty event loop that would stall the I/O of every channel of the loop, so the
+  * password (PBKDF2, about 0.1 s). On a Netty event loop that would stall the I/O of every channel of the loop, so the
   * handler runs on `GremlinLangOnlyChannelizer.AuthExecutors` instead, at the same place in the pipeline.
   */
 class GremlinLangOnlyChannelizer extends WebSocketChannelizer:
@@ -83,7 +83,7 @@ class GremlinLangOnlyChannelizer extends WebSocketChannelizer:
   /** Re-adds the authentication handler, when there is one, at its place but on `AuthExecutors`. Gremlin's
     * `SaslAuthenticationHandler` is `@Sharable` (one instance for every channel, its state in channel attributes), so
     * the same instance is re-added. Netty 4.2 deprecates adding a handler with an executor group (it would have handlers
-    * offload their own work), but Gremlin's handler cannot be changed to
+    * offload their own work), but Gremlin's handler cannot be changed to do so
     */
   @nowarn("cat=deprecation")
   private def moveAuthenticatorOffEventLoop(ch: SocketChannel): Unit =

@@ -3,7 +3,7 @@ package io.github.aspen_ddp.amoebagraph_tinkerpop.server
 import io.github.aspen_ddp.amoebagraph.{GraphDatabase, UserSnapshot}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.{AmoebaTinkerGraph, BlockingAspen}
 import io.netty.handler.ssl.SslContextBuilder
-import org.apache.tinkerpop.gremlin.driver.Cluster
+import org.apache.tinkerpop.gremlin.driver.{Client, Cluster, RequestOptions}
 import org.apache.tinkerpop.gremlin.driver.exception.ResponseException
 import org.apache.tinkerpop.gremlin.driver.remote.DriverRemoteConnection
 import org.apache.tinkerpop.gremlin.process.traversal.AnonymousTraversalSource.traversal
@@ -96,6 +96,10 @@ class AuthenticationSuite extends AnyFunSuite with Matchers with TimeLimitedTest
         refused(s, Some("alice" -> "wrong"))
         refused(s, Some("bob" -> "pw"))
         refused(s, None)
+        // Nothing a client sends without logging in is run
+        withCluster(s.cluster(None)): c =>
+          an[Exception] should be thrownBy g(c).addV("p").iterate()
+        g(good).V().count().next() shouldBe 0L
         g(good).addV("p").iterate()
         g(good).V().count().next() shouldBe 1L
 
@@ -120,6 +124,36 @@ class AuthenticationSuite extends AnyFunSuite with Matchers with TimeLimitedTest
       Await.result(s.db.removeUser("bob"), 30.seconds) shouldBe true
       eventually(timeout(Span(2, Seconds)), interval(Span(100, Millis))):
         refused(s, Some("bob" -> "pw2"))
+
+  /** `g.V().count()` in `session`, a client of one connection */
+  private def sessionCount(session: Client): Long =
+    val lang = RequestOptions.build().language("gremlin-lang").addAlias("g", "g").create()
+    session.submit("g.V().count()", lang).all().get(30, TimeUnit.SECONDS).get(0).getLong
+
+  /** A session of `user` (one connection, logged in by its first request), kept open while `user` is removed */
+  private def removedWhileConnected(s: Secured, user: String, password: String): Unit =
+    withCluster(s.cluster(Some(user -> password))): c =>
+      val session = c.connect[Client](java.util.UUID.randomUUID().toString)
+      try
+        sessionCount(session) shouldBe 0L
+        Await.result(s.db.removeUser(user), 30.seconds) shouldBe true
+        // Past a refresh: a new login is refused
+        eventually(timeout(Span(5, Seconds)), interval(Span(100, Millis))):
+          refused(s, Some(user -> password))
+        sessionCount(session) shouldBe 0L
+      finally session.close()
+
+  test("a connection logged in keeps working after its user is removed"):
+    withSecured(userRefresh = 200.millis): s =>
+      Await.result(s.db.putUser("bob", "pw2"), 30.seconds)
+      eventually(timeout(Span(2, Seconds)), interval(Span(100, Millis))):
+        s.count("bob", "pw2") shouldBe 0L
+      removedWhileConnected(s, "bob", "pw2")
+      s.count("alice", "pw") shouldBe 0L
+
+  test("a refresh finding no users keeps the server serving the connections logged in"):
+    withSecured(userRefresh = 200.millis): s =>
+      removedWhileConnected(s, "alice", "pw")
 
   test("a refresh that fails or times out keeps the last snapshot"):
     val db = aspen.newDatabase()
