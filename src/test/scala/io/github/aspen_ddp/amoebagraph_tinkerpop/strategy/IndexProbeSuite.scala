@@ -291,3 +291,21 @@ class IndexProbeSuite extends AnyFunSuite with Matchers:
     p.covers(enc(t.plusNanos(1))) shouldBe false
     probeOf(P.gt(new Date(5L))).covers(enc(new Date(6L))) shouldBe true
     probeOf(P.gt(new Date(5L))).covers(enc(new Date(5L))) shouldBe false
+
+  test("BigDecimals of extreme scale probe quickly, still covering what they accept"):
+    val stored: Seq[AnyRef] = Seq(jint(0), jint(1), jint(-1), jlong(Long.MaxValue), jlong(Long.MinValue),
+      jfloat(Float.MinPositiveValue), jfloat(-Float.MinPositiveValue), jfloat(Float.PositiveInfinity),
+      jdouble(Double.MaxValue), jdouble(-Double.MaxValue), jdouble(Double.NegativeInfinity),
+      BigInteger.ZERO, BigInteger.ONE, BigInteger.valueOf(-1), BigInteger.TEN.pow(30), BigInteger.TEN.pow(30).negate(),
+      JBigDecimal.ZERO, new JBigDecimal("1E-999999998"), new JBigDecimal("-1E+999999998"),
+      new JBigDecimal("1E+999999999"), new JBigDecimal("-1E-999999999"))
+    val extremes = Seq("1E-999999999", "-1E-999999999", "1E+999999999", "-1E+999999999",
+      "1.5E-999999999", "123E+999999990").map(new JBigDecimal(_)) ++
+      Seq(new JBigDecimal(BigInteger.TEN, Int.MinValue), new JBigDecimal(BigInteger.TEN, Int.MaxValue))
+    for v <- extremes; p <- Seq(P.eq(v), P.gt(v), P.gte(v), P.lt(v), P.lte(v)) do
+      val started = System.nanoTime()
+      val pr = probeOf(p)
+      withClue(s"$p: "):
+        (System.nanoTime() - started) should be < 5000000000L
+        for s <- stored do
+          if accepts(new HasContainer("k", p), s) then withClue(s"$s ")(pr.covers(enc(s)) shouldBe true)

@@ -255,6 +255,9 @@ object IndexProbe:
       case d: java.lang.Double => JBigDecimal.valueOf(d)
       case _                   => JBigDecimal.valueOf(v.longValue())
 
+  /** The most digits of an integer bound formed from a BigDecimal predicate value */
+  private val MaxBoundDigits = 10000
+
   /** BigIntegers compare exactly with integers, and as BigDecimals with the rest: exact bounds */
   private def bigIntegerPart(op: Op, v: Number): Option[ProbePart] =
     val tag = ValueCodec.TagBigInteger
@@ -267,8 +270,17 @@ object IndexProbe:
         case Op.Lt | Op.Lte => if positive then whole else None
     else
       val d = bigDecimalValue(v)
-      val floor = d.setScale(0, RoundingMode.FLOOR).toBigIntegerExact
-      val ceil = d.setScale(0, RoundingMode.CEILING).toBigIntegerExact
+      val exponent = d.precision.toLong - d.scale - 1
+      if d.signum != 0 && exponent > MaxBoundDigits then
+        // An integer this long costs too much to form, and could still be stored: the whole tag
+        return whole
+      // Below 1 in magnitude, floor and ceiling follow from the sign alone (setScale would form 10^scale)
+      val (floor, ceil) =
+        if d.signum == 0 then (BigInteger.ZERO, BigInteger.ZERO)
+        else if exponent < 0 then
+          if d.signum < 0 then (BigInteger.ONE.negate, BigInteger.ZERO) else (BigInteger.ZERO, BigInteger.ONE)
+        else
+          (d.setScale(0, RoundingMode.FLOOR).toBigIntegerExact, d.setScale(0, RoundingMode.CEILING).toBigIntegerExact)
       def from(b: BigInteger) = Some(ProbePart.Range(Some(Bound(ValueCodec.encode(b), true)), Some(tagEnd(tag))))
       def to(b: BigInteger) = Some(ProbePart.Range(Some(tagStart(tag)), Some(Bound(ValueCodec.encode(b), true))))
       op match
@@ -281,9 +293,11 @@ object IndexProbe:
   /** BigDecimal's encoding is canonical but not ordered: equality is exact, a range takes the whole tag */
   private def bigDecimalPart(op: Op, v: Number): Option[ProbePart] =
     op match
-      case Op.Eq =>
-        if isInfinite(v) then None
-        else Some(ProbePart.Exact(ValueCodec.encode(bigDecimalValue(v))))
+      case Op.Eq if isInfinite(v) => None
+      case Op.Eq                  =>
+        // A value whose canonical scale overflows an Int has no encoding, as has any value equal to it
+        try Some(ProbePart.Exact(ValueCodec.encode(bigDecimalValue(v))))
+        catch case _: ArithmeticException => None
       case _ =>
         val tag = ValueCodec.TagBigDecimal
         Some(ProbePart.Range(Some(tagStart(tag)), Some(tagEnd(tag))))
