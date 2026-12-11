@@ -107,18 +107,18 @@ final class AmoebaVertex(amoeba: AmoebaTinkerGraph, val gid: GraphId, vertexLabe
   override def edges(direction: Direction, edgeLabels: String*): java.util.Iterator[Edge] =
     val t = amoeba.gtx
     WalkIterator[Edge](fn =>
-      t.foreachEdge(gid, AmoebaVertex.direction(direction), edgeLabels.toSet)(e => fn(AmoebaEdge(amoeba, e))))
+      walk(t.foreachEdge(gid, AmoebaVertex.direction(direction), edgeLabels.toSet)(e => fn(AmoebaEdge(amoeba, e)))))
 
   /** The vertices at the other ends of the edges, one per edge: a self-loop gives this vertex, twice for `BOTH` */
   override def vertices(direction: Direction, edgeLabels: String*): java.util.Iterator[Vertex] =
     val t = amoeba.gtx
     WalkIterator[Vertex]: fn =>
-      t.foreachEdge(gid, AmoebaVertex.direction(direction), edgeLabels.toSet): e =>
+      walk(t.foreachEdge(gid, AmoebaVertex.direction(direction), edgeLabels.toSet): e =>
         val other = if e.outId == gid then e.inId else e.outId
         t.getVertex(other).flatMap(found => found match
           case Some(v) => fn(AmoebaVertex(amoeba, v.id, v.label))
           case None    => Future.failed(AmoebaTinkerGraph.vertexNotFound(IdCodec.fromGraphId(other)))
-        )(using ExecutionContext.parasitic)
+        )(using ExecutionContext.parasitic))
 
   override def equals(other: Any): Boolean = ElementHelper.areEqual(this, other)
 
@@ -130,6 +130,12 @@ final class AmoebaVertex(amoeba: AmoebaTinkerGraph, val gid: GraphId, vertexLabe
   private def read[A](f: scala.concurrent.Future[A]): A =
     try Blocking.await(f)
     catch case _: VertexNotFound => throw AmoebaVertex.elementAlreadyRemoved(id())
+
+  /** A walk of this vertex's edges; this vertex being gone fails it as a removed element, as `read` does */
+  private def walk(f: Future[Unit]): Future[Unit] =
+    f.recoverWith({
+      case e: VertexNotFound if e.id == gid => Future.failed(AmoebaVertex.elementAlreadyRemoved(id()))
+    })(using ExecutionContext.parasitic)
 
 object AmoebaVertex:
   /** TinkerPop 3.8 has no `Element.Exceptions.elementAlreadyRemoved`: the exception and message TinkerGraph uses */

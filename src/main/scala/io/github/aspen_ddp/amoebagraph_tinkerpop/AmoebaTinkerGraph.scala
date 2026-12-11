@@ -290,22 +290,22 @@ object AmoebaTinkerGraph:
     val cacheDir = Option(conf.getString(NetworkCacheDirKey, null)).filter(_.nonEmpty).map(os.Path(_, os.pwd))
 
     val session = ClientSession.open(os.Path(clientConfig, os.pwd), None)
+    // A failure inside createAspenClient leaves nothing here to shut down: what it made is Aspen's
     val (client, network, _) = ClientSession.createAspenClient(session, cacheDir, GraphDatabase.typeFactories)
-    network.startIoThread(client)
-    val db =
-      try Blocking.await(GraphDatabase.load(client, name))
-      catch
-        case e: NoSuchDatabase =>
-          client.shutdown()
-          network.shutdown(1.second)
-          throw new IllegalArgumentException(s"No AmoebaGraph database named '$name'", e)
-        case e: Throwable =>
-          client.shutdown()
-          network.shutdown(1.second)
-          throw e
-    new AmoebaTinkerGraph(db, conf, () =>
+    def shutdown(): Unit =
       client.shutdown()
-      network.shutdown(1.second))
+      network.shutdown(1.second)
+    try
+      network.startIoThread(client)
+      val db =
+        try Blocking.await(GraphDatabase.load(client, name))
+        catch
+          case e: NoSuchDatabase => throw new IllegalArgumentException(s"No AmoebaGraph database named '$name'", e)
+      new AmoebaTinkerGraph(db, conf, () => shutdown())
+    catch
+      case e: Throwable =>
+        shutdown()
+        throw e
 
   /** TinkerPop 3.8.2 has no `Graph.Exceptions.idArgsMustBeEitherIdOrElement`: an `IllegalArgumentException` as
     * earlier versions threw
@@ -317,7 +317,8 @@ object AmoebaTinkerGraph:
     * versions had
     */
   def vertexNotFound(id: AnyRef): java.util.NoSuchElementException =
-    new java.util.NoSuchElementException(s"The Vertex with id $id of type ${id.getClass.getSimpleName} does not exist in the graph")
+    new java.util.NoSuchElementException(
+      s"The Vertex with id $id of type ${id.getClass.getSimpleName} does not exist in the graph")
 
   /** Ids are all elements or all plain ids, as TinkerPop expects */
   private[amoebagraph_tinkerpop] def checkIdArgs(ids: Seq[AnyRef]): Unit =

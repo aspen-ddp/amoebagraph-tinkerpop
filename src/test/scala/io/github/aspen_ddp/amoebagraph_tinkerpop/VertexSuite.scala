@@ -1,15 +1,21 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop
 
-import org.apache.tinkerpop.gremlin.structure.{T, Vertex, VertexProperty}
+import org.apache.tinkerpop.gremlin.structure.{Direction, T, Vertex, VertexProperty}
 import org.scalatest.BeforeAndAfterAll
+import org.scalatest.concurrent.{ThreadSignaler, TimeLimitedTests}
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
+import org.scalatest.time.{Seconds, Span}
 
 import java.util.UUID
 import scala.jdk.CollectionConverters.*
 
 /** Vertex handles, their properties, and the graph's vertex reads, through the thread's transaction */
-class VertexSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll:
+class VertexSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll with TimeLimitedTests:
+
+  // No test may hang
+  val timeLimit: Span = Span(120, Seconds)
+  override val defaultTestSignaler = ThreadSignaler
 
   private val aspen = BlockingAspen()
 
@@ -135,6 +141,27 @@ class VertexSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll:
     // Committed as removed
     an[IllegalStateException] should be thrownBy v.properties[AnyRef]()
     graph.vertices("gone").hasNext shouldBe false
+
+  test("edges and vertices of a removed vertex fail elementAlreadyRemoved"):
+    val graph = newGraph()
+    val v = graph.addVertex(T.id, "gone")
+    val other = graph.addVertex(T.id, "other")
+    v.addEdge("e", other)
+    graph.tx().commit()
+    v.remove()
+    // Removed in this transaction
+    for direction <- List(Direction.OUT, Direction.IN, Direction.BOTH) do
+      withClue(s"$direction: "):
+        val e = the[IllegalStateException] thrownBy v.edges(direction).hasNext
+        e.getMessage shouldBe "Vertex with id gone was removed."
+        the[IllegalStateException].thrownBy(v.vertices(direction).hasNext).getMessage shouldBe
+          "Vertex with id gone was removed."
+    graph.tx().commit()
+    // Committed as removed
+    an[IllegalStateException] should be thrownBy v.edges(Direction.BOTH, "e").hasNext
+    an[IllegalStateException] should be thrownBy v.vertices(Direction.OUT).hasNext
+    // The other end's walks are unaffected
+    other.edges(Direction.BOTH).hasNext shouldBe false
 
   test("vertices with no ids walks all"):
     val graph = newGraph()

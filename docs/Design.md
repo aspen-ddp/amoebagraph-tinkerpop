@@ -102,7 +102,8 @@ does (`v[1]`).
 
 - A read through a handle whose vertex is gone (removed in this transaction, or committed as removed) fails an
   `IllegalStateException`, "Vertex with id … was removed.", as TinkerGraph's do (TinkerPop 3.8 has no
-  `Element.Exceptions.elementAlreadyRemoved`). A write through it is buffered as it is, unread: it fails the commit
+  `Element.Exceptions.elementAlreadyRemoved`): its properties, and the walks of its `edges` and `vertices`, whose
+  `hasNext` throws it in place of AmoebaGraph's `VertexNotFound` (`VertexSuite`). A write through it is buffered as it is, unread: it fails the commit
   (`VertexNotFound`, as a `TransactionException`). Reading before every write would put the vertex in the read set,
   turning concurrent writes to its other properties into read conflicts.
 - `addVertex` with a supplied id (`T.id`) reads the vertex in the transaction first and fails
@@ -439,7 +440,10 @@ static forwarder). Keys: `amoebagraph.client-config`, the path of the Aspen clie
 `amoebagraph.database`, the database's name (required); `amoebagraph.network-cache-dir`, a directory for the Aspen
 network's cache (optional). A missing required key fails with an `IllegalArgumentException` naming it, before any I/O;
 an absent database fails `IllegalArgumentException("No AmoebaGraph database named '<name>'")`. The graph makes its own
-Aspen client, registering `GraphDatabase.typeFactories`, and `close()` shuts that client and its network down.
+Aspen client, registering `GraphDatabase.typeFactories`, and `close()` shuts that client and its network down. A
+failure after the client is made (starting its network's I/O thread, or loading the database) shuts both down before
+it is thrown; one inside `ClientSession.createAspenClient` leaves nothing for `open` to shut down (no test: neither
+step can be made to fail against the in-memory Aspen).
 
 **SnakeYAML.** `gremlin-core` brings SnakeYAML 2.0, which would evict Aspen's 1.25; 2.0 has no
 `SafeConstructor()`, with which Aspen reads every YAML file, so no Aspen client configuration would load (`serve`,
