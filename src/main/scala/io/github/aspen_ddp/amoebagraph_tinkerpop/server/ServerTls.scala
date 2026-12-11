@@ -1,5 +1,6 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop.server
 
+import io.github.aspen_ddp.amoebagraph_tinkerpop.impl.ErrorText.oneLine
 import io.github.aspen_ddp.aspen.common.network.tls.Pem
 import io.netty.handler.ssl.{SslContext, SslContextBuilder}
 import org.bouncycastle.cert.X509CertificateHolder
@@ -80,9 +81,6 @@ object ServerTls:
       os.read(path)
     catch
       case NonFatal(e) => throw new TlsError(s"Cannot read $path: ${oneLine(e)}")
-
-  private def oneLine(e: Throwable): String =
-    Option(e.getMessage).getOrElse(e.getClass.getSimpleName).linesIterator.mkString(" ")
 
   /** Whether `key` is the private key of `cert`: a signature made with it verifies with the certificate's public key */
   private def matches(key: PrivateKey, cert: X509Certificate): Boolean =

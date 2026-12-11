@@ -33,7 +33,7 @@ Package root: `src/main/scala/io/github/aspen_ddp/amoebagraph_tinkerpop/`
 |---|---|
 | (root) | `AmoebaTinkerGraph` (the `Graph`; its companion opens one and registers the strategies), `AmoebaVertex`, `AmoebaEdge`, `AmoebaVertexProperty`, `AmoebaProperty`, `AmoebaTransaction` (thread-local, over `GraphTransaction`), `AmoebaFeatures`, `RawId` (the id of a `GraphId` this project did not encode) |
 | `codec` | `IdCodec`, `ValueCodec`: ids and property values to and from AmoebaGraph's bytes |
-| `impl` | `Blocking` (awaiting futures, error translation), `WalkIterator` (a push walk as a `CloseableIterator`) |
+| `impl` | `Blocking` (awaiting futures, error translation), `WalkIterator` (a push walk as a `CloseableIterator`), `ErrorText` (an error as the one-line message the command line prints) |
 | `strategy` | `AmoebaGraphStep`, `AmoebaGraphStepStrategy` |
 | `server` | `GremlinService`: Gremlin Server configured in code, open or secured (`Security`); `GremlinLangOnly` and its channelizer, refusing what Groovy would evaluate and running authentication off the event loops; `OriginCheck`, refusing WebSocket handshakes of web pages of other origins; `ServedTraversalSource`, refusing `io()`; `ServerTls` (`TlsSetting`, `LoadedTls`) and `SelfSigned`, the TLS context and `--tls-dir`'s certificate; `AmoebaAuthenticator`, logins against the database's users; `UserRefresh`, their snapshot, reloaded every 10 seconds |
 | `cmdline` | `TinkerpopArgs` (with `TlsOptions`), `Main`: the command line program |

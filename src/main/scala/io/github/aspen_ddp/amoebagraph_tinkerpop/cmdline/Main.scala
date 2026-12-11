@@ -3,6 +3,7 @@ package io.github.aspen_ddp.amoebagraph_tinkerpop.cmdline
 import io.github.aspen_ddp.amoebagraph.{GraphDatabase, UserSnapshot}
 import io.github.aspen_ddp.amoebagraph.error.NoSuchDatabase
 import io.github.aspen_ddp.amoebagraph_tinkerpop.AmoebaTinkerGraph
+import io.github.aspen_ddp.amoebagraph_tinkerpop.impl.ErrorText.oneLine
 import io.github.aspen_ddp.amoebagraph_tinkerpop.server.{GremlinService, LoadedTls, Security, ServerTls, TlsError,
   TlsSetting, UserRefresh}
 import io.github.aspen_ddp.aspen.client.AspenClient
@@ -163,13 +164,13 @@ object Main extends CommandLineProgram[TinkerpopArgs]("amoebagraph-tinkerpop"):
       case Success(db) => Right(db)
       case Failure(_: TimeoutException) => failed(s"Error: database '$name' did not load within $loadTimeout")
       case Failure(_: NoSuchDatabase) => failed(s"Error: database '$name' not found")
-      case Failure(err) => failed(s"Error loading database '$name': ${err.getMessage}")
+      case Failure(err) => failed(s"Error loading database '$name': ${oneLine(err)}")
 
   private def readUsers(db: GraphDatabase, name: String, timeout: FiniteDuration): Either[Int, UserSnapshot] =
     try Right(Await.result(db.users(), timeout))
     catch
       case _: TimeoutException => failed(s"Error: the users of database '$name' were not read within $timeout")
-      case NonFatal(err) => failed(s"Error reading the users of database '$name': ${err.getMessage}")
+      case NonFatal(err) => failed(s"Error reading the users of database '$name': ${oneLine(err)}")
 
   /** The server's `Security`: none open, which a database with users refuses; TLS and its users secured, which a
     * database with no users refuses (no one could log in)
@@ -188,14 +189,14 @@ object Main extends CommandLineProgram[TinkerpopArgs]("amoebagraph-tinkerpop"):
         else
           try Right(Some(Security(ServerTls.load(setting, options.host),
             new UserRefresh(() => db.users(), users, options.userRefresh))))
-          catch case e: TlsError => failed(s"Error: TLS: ${e.getMessage}")
+          catch case e: TlsError => failed(s"Error: TLS: ${oneLine(e)}")
 
   private def start(db: GraphDatabase, options: GremlinService.Options,
                     security: Option[Security]): Either[Int, GremlinServer] =
     try Right(GremlinService.start(AmoebaTinkerGraph.open(db), options, security))
     catch case NonFatal(err) =>
       val cause = Iterator.iterate(err)(_.getCause).takeWhile(_ != null).toList.last
-      failed(s"Error: Gremlin Server could not start on ${options.host}:${options.port}: ${cause.getMessage}")
+      failed(s"Error: Gremlin Server could not start on ${options.host}:${options.port}: ${oneLine(cause)}")
 
   /** What `serve` prints once listening: where, and, secured with `tls`, its certificate's SHA-256 fingerprint and,
     * for a generated certificate, its file, for clients to verify or trust it

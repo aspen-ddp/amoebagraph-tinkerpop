@@ -1,5 +1,6 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop.server
 
+import io.github.aspen_ddp.amoebagraph_tinkerpop.impl.ErrorText.oneLine
 import io.github.aspen_ddp.aspen.common.network.tls.{CertificateAuthority, Pem, SecretFile}
 import io.netty.util.NetUtil
 import org.bouncycastle.asn1.x500.X500Name
@@ -105,6 +106,3 @@ object SelfSigned:
       new JcaX509ExtensionUtils().createSubjectKeyIdentifier(pair.getPublic))
     val signer = new JcaContentSignerBuilder("SHA256withECDSA").build(pair.getPrivate)
     new JcaX509CertificateConverter().getCertificate(builder.build(signer))
-
-  private def oneLine(e: Throwable): String =
-    Option(e.getMessage).getOrElse(e.getClass.getSimpleName).linesIterator.mkString(" ")
