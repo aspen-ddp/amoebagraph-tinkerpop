@@ -30,6 +30,11 @@ Using AmoebaGraph's property indexes
     a constraint violation the application can recognise.
   - Report index use in profile() / explain() so an application can see whether a lookup scanned.
   - Test with TinkerPop's process test suite run both with and without indexes declared: results must not change.
+  - Strings encode as UTF-8, whose unsigned byte order is code-point order, not Java's String.compareTo (UTF-16
+    code units): the two differ for supplementary characters (U+10000 and above, surrogates D800-DFFF in UTF-16)
+    against U+E000-U+FFFF. A range lookup answered from an index orders by code point; Gremlin's own comparisons
+    (has('k', gt(x)) filtering by scan, order()) by compareTo. Settle which one a range over strings follows, and
+    make the indexed and scanned paths agree.
 
 Server authentication and TLS
   server.GremlinService, cmdline.Main (serve)
@@ -47,6 +52,11 @@ Server authentication and TLS
     connecting through another name for the machine or a forwarded port: an option to name more allowed origins
     (serve --allow-origin) would admit those.
   - serve's --host default stays 127.0.0.1 until then.
+  - A client can override the evaluation timeout per request (Gremlin Server's evaluationTimeout request argument;
+    0 means none), so --evaluation-timeout bounds only clients that do not: a request can hold a worker for ever.
+    With authentication, GremlinLangOnly (or a handler beside it) could cap or refuse the argument.
+  - Sessions are unbounded: each holds a thread of its own (Gremlin Server's session executor) for its life, and
+    nothing limits how many a client opens. Limit their number, or their idle time (sessionLifetimeTimeout).
 
 Threaded transactions
   AmoebaTransaction, AmoebaFeatures (supportsThreadedTransactions)
@@ -61,3 +71,13 @@ Threaded transactions
     the threaded transaction.
   - TinkerPop's structure suite has threaded transaction tests (TransactionTest), which start running once the feature
     is declared on.
+
+WalkIterator race tests
+  impl.WalkIterator, its suite; strategy.LabelWalkSuite
+  WalkIterator's handover is reasoned safe for its races, but tested only along ordinary paths. Notes:
+  - Stress tests: close() from another thread while the consumer is blocked in hasNext; the Cleaner closing a
+    dropped iterator's handover against the consumer's last calls and the walk's fn handing over an element; interrupt during a wait; many
+    iterations of each, checking that every walk ends and no hasNext hangs.
+  - Replace the thread-count checks (LabelWalkSuite "limit over a label walk ends it", and WalkIteratorSuite "abandoned walks hold no threads") with
+    assertions that the walk itself ended (its future completed, or its pending fn failed WalkClosed): thread counts
+    depend on the JVM's other threads and can pass with a leaked walk or fail without one.

@@ -28,6 +28,7 @@ object GremlinService:
   def start(graph: Graph, options: Options): GremlinServer =
     val server = new GremlinServer(settings(options))
     val executor = server.start().join()
+    // Registered once the server listens: a request arriving in between fails "traversal source not found"
     val graphs = executor.getGraphManager
     graphs.putGraph(GraphName, graph)
     graphs.putTraversalSource(TraversalSourceName, new ServedTraversalSource(graph))

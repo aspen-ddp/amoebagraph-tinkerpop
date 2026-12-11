@@ -84,6 +84,9 @@ Decoded collections are `java.util` List, Set (insertion ordered) and Map. Scala
 `Map` are accepted on encode and decode as the `java.math` and `java.util` types. A Set drops elements that encode
 equally (0.0 and -0.0, two NaNs); a Map whose keys encode equally is refused.
 A String payload that is not well-formed UTF-8 decodes as the raw `byte[]`.
+A subclass of `java.util.Date` (`java.sql.Timestamp`, `java.sql.Date`, `java.sql.Time`) is stored as tag 12, epoch
+millis, and reads back as a plain `java.util.Date`: a `Timestamp`'s nanoseconds below the millisecond are lost
+(`ValueCodecSuite`). An application needing them stores an `OffsetDateTime` (tag 13), which keeps nanoseconds.
 
 ## Elements and transactions
 

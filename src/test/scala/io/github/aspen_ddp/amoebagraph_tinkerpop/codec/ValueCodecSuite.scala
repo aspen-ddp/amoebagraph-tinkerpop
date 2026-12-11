@@ -18,6 +18,14 @@ class ValueCodecSuite extends AnyFunSuite with Matchers:
 
   private def jl(l: Any*): java.util.List[Any] = l.asJava
 
+  test("a java.util.Date subclass is stored as a Date: java.sql.Timestamp loses its sub-millisecond nanos"):
+    val ts = new java.sql.Timestamp(1700000000123L)
+    ts.setNanos(123456789)
+    val back = roundTrip(ts)
+    back.getClass shouldBe classOf[Date]
+    back shouldBe new Date(1700000000123L)
+    roundTrip(new java.sql.Date(86400000L)).getClass shouldBe classOf[Date]
+
   test("every type round-trips"):
     val values: List[AnyRef] = List(
       java.lang.Boolean.TRUE, java.lang.Boolean.FALSE,
