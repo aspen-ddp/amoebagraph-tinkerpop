@@ -3,6 +3,8 @@ package io.github.aspen_ddp.amoebagraph_tinkerpop.server
 import io.github.aspen_ddp.amoebagraph.{GraphDatabase, TypedId}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.{AmoebaTinkerGraph, BlockingAspen}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.cmdline.Main
+import io.github.aspen_ddp.aspen.common.network.tls.Pem
+import io.netty.handler.ssl.SslContextBuilder
 import org.apache.tinkerpop.gremlin.driver.{Client, Cluster, RequestOptions}
 import org.apache.tinkerpop.gremlin.driver.exception.ResponseException
 import org.apache.tinkerpop.gremlin.driver.remote.DriverRemoteConnection
@@ -228,13 +230,70 @@ class ServeSuite extends AnyFunSuite with Matchers with TimeLimitedTests:
     started shouldBe Left(1)
     out.toString.trim shouldBe "Error: database 'no-such-database' not found"
 
-  test("a host other than loopback is announced with the no-authentication warning"):
-    Main.announcement("127.0.0.1", 8182, "g") shouldBe
+  test("an open server is announced in one line, whatever its host"):
+    Main.announcement("127.0.0.1", 8182, "g", None) shouldBe
       List("AmoebaGraph Gremlin Server listening on 127.0.0.1:8182, database g")
-    Main.announcement("localhost", 8182, "g").size shouldBe 1
-    Main.announcement("0.0.0.0", 9000, "g") shouldBe List(
-      "AmoebaGraph Gremlin Server listening on 0.0.0.0:9000, database g",
-      "Warning: no authentication; anyone who can reach 0.0.0.0:9000 can read and change the database")
+    Main.announcement("0.0.0.0", 9000, "g", None) shouldBe
+      List("AmoebaGraph Gremlin Server listening on 0.0.0.0:9000, database g")
+
+  /** `Main.startServing` of `name` with `options` on a free port: its result, port and output lines */
+  private def startServing(name: String, options: GremlinService.Options): (Either[Int, GremlinServer], Int, List[String]) =
+    val port = freePort()
+    val out = new ByteArrayOutputStream()
+    val started = Console.withOut(out)(Main.startServing(aspen.client, name, options.copy(port = port)))
+    (started, port, out.toString.linesIterator.toList)
+
+  /** A new database holding the user alice (password "pw") */
+  private def databaseWithUser(): String =
+    val (name, db) = aspen.newNamedDatabase()
+    Await.result(db.putUser("alice", "pw"), 30.seconds)
+    name
+
+  test("a database with users is not served open, even on loopback"):
+    val name = databaseWithUser()
+    val (started, _, out) = startServing(name, GremlinService.Options())
+    started shouldBe Left(1)
+    out shouldBe List(s"Error: database '$name' has users; give --tls-dir, or --tls-cert and --tls-key")
+
+  test("a database with no users is not served with TLS"):
+    val (name, _) = aspen.newNamedDatabase()
+    val dir = os.temp.dir(prefix = "serve-tls") / "tls"
+    val (started, _, out) = startServing(name, GremlinService.Options(tls = TlsSetting.Directory(dir, Nil)))
+    started shouldBe Left(1)
+    out shouldBe List(s"Error: database '$name' has no users; add one with amoebagraph add-user")
+    os.exists(dir) shouldBe false
+
+  test("a TLS setting that cannot be used fails with a one-line error"):
+    val name = databaseWithUser()
+    val file = os.temp(prefix = "serve-tls")
+    val (started, _, out) = startServing(name, GremlinService.Options(tls = TlsSetting.Directory(file, Nil)))
+    started shouldBe Left(1)
+    out.size shouldBe 1
+    out.head should startWith ("Error: TLS: ")
+
+  test("a secured server announces its certificate, logs clients in over TLS, and reuses its certificate"):
+    val name = databaseWithUser()
+    val dir = os.temp.dir(prefix = "serve-tls") / "tls"
+    val options = GremlinService.Options(tls = TlsSetting.Directory(dir, Nil))
+    def served(): String =
+      val (started, port, out) = startServing(name, options)
+      val server = started.getOrElse(fail(s"serve failed: $out"))
+      try
+        val cert = dir / "cert.pem"
+        val fingerprint = ServerTls.fingerprint(Pem.decodeCertificate(os.read(cert)))
+        out shouldBe List(
+          s"AmoebaGraph Gremlin Server listening on 127.0.0.1:$port (TLS), database $name",
+          s"Certificate SHA-256 fingerprint: $fingerprint",
+          s"Self-signed certificate: $cert")
+        val cluster = Cluster.build("127.0.0.1").port(port).enableSsl(true)
+          .sslContext(SslContextBuilder.forClient().trustManager(cert.toIO).build())
+          .credentials("alice", "pw").create()
+        try g(cluster).V().count().next() shouldBe 0L
+        finally cluster.close()
+        fingerprint
+      finally server.stop().join()
+    val first = served()
+    served() shouldBe first
 
   test("GremlinLangOnly refuses scripts not of gremlin-lang and traversals with lambdas"):
     def eval(language: Option[String]) =

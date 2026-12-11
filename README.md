@@ -104,29 +104,35 @@ checkout. Options, before the database name:
 
 | Option | Default | |
 |---|---|---|
-| `--host <address>` | `127.0.0.1` | address to listen on |
+| `--host <address>` | `127.0.0.1` | address to listen on; any but loopback needs TLS (below) |
 | `--port <port>` | `8182` | port to listen on |
 | `--workers <count>` | `256` | Gremlin Server's worker threads; each request holds one for its Aspen I/O |
 | `--evaluation-timeout <duration>` | `10m` | longest a request may run, such as `30s` |
 | `--network-cache-dir <dir>` | none | caches network lookups across restarts; not shared by two processes |
 | `--bootstrap-host <host[:port]>` | | fetches the bootstrap config from this host first |
+| `--tls-cert <file>`, `--tls-key <file>` | | TLS with your certificate (PEM chain, leaf first) and its PKCS#8 PEM key |
+| `--tls-dir <dir>` | | TLS with a self-signed certificate kept in this directory |
+| `--tls-name <name>` | | repeatable: another name or address for the certificate generated in `--tls-dir` |
 
 `list <client-config-file>` lists the databases. The server speaks GraphBinary, and evaluates traversals (without
 lambdas) and `gremlin-lang` scripts (with the alias `g`); Groovy scripts and lambdas are refused. A sessionless
 request commits when it succeeds; `g.tx()` (a session) spans requests until its `commit()` or `rollback()`. It is
 stopped by killing it.
 
-**There is no authentication or TLS.** Listening on loopback, the default, keeps out other hosts only: every user and
-process of the machine can connect and read and change the database. With `--host` another address (`0.0.0.0`, say),
-anyone who can reach the port can, and `serve` prints a warning saying so. Web pages cannot: the server refuses (403) a
-WebSocket handshake whose `Origin` header is not the server's own, which every browser sends. Clients that send no
-`Origin` (gremlinpython) or their own connection's (the Java driver: `http://<host it connected to>:<port>`) pass when
-that host is `localhost`, a loopback or interface address of the server's machine, the `--host` name, or the machine's
-own name. The Java driver sends a name even when given an address (it reverse-resolves the address), so from another
-machine it passes only when that address's DNS name is the server machine's own name, or the address has none. A Java
-driver using another name for the machine (a DNS alias) is refused, and so is one reaching the server through a
-forwarded port (Docker's `-p 9000:8182`), with no workaround yet (`Backlog.txt`: `serve --allow-origin`). Requests
-cannot reach the server's files or run code: `io()` is refused, and so are Groovy scripts and lambdas.
+**Open or secured.** Without a TLS option the server is open: no TLS and no logins. It is allowed only on a loopback
+address (`localhost`, `127.0.0.0/8`, `::1`), which keeps out other hosts but not other users and processes of the
+machine, and only for a database with no users. Anything else needs it secured: TLS, and clients logging in as users
+of the database (below). `serve --host 0.0.0.0` without a TLS option is refused.
+
+Web pages cannot reach the server in either mode: it refuses (403) a WebSocket handshake whose `Origin` header is not
+the server's own, which every browser sends. Clients that send no `Origin` (gremlinpython) or their own connection's
+(the Java driver: `http://<host it connected to>:<port>`) pass when that host is `localhost`, a loopback or interface
+address of the server's machine, the `--host` name, or the machine's own name. The Java driver sends a name even when
+given an address (it reverse-resolves the address), so from another machine it passes only when that address's DNS
+name is the server machine's own name, or the address has none. A Java driver using another name for the machine (a
+DNS alias) is refused, and so is one reaching the server through a forwarded port (Docker's `-p 9000:8182`), with no
+workaround yet (`Backlog.txt`: `serve --allow-origin`). Requests cannot reach the server's files or run code: `io()`
+is refused, and so are Groovy scripts and lambdas.
 
 ### Java
 
@@ -161,3 +167,80 @@ print(g.V().has_label('person').count().next())
 
 connection.close()
 ```
+
+### Securing the server
+
+Add a user to the database with AmoebaGraph's program. It asks for the password twice on a terminal, or reads one line
+of standard input; a password is never an argument:
+
+    amoebagraph add-user /tmp/aspen-test/aspen-client-config.yaml social alice
+    amoebagraph list-users /tmp/aspen-test/aspen-client-config.yaml social
+    amoebagraph remove-user /tmp/aspen-test/aspen-client-config.yaml social alice
+
+Once a database has a user, it is served secured only. A running server sees a user added or removed within about 10
+seconds; a connection already logged in stays so when its user is removed. Every user can read and change the whole
+database.
+
+Then serve it with TLS. With a self-signed certificate, generated at the first start and reused after:
+
+    sbt 'run serve /tmp/aspen-test/aspen-client-config.yaml --host 0.0.0.0 --tls-dir /tmp/tls --tls-name db.example.com social'
+
+It prints:
+
+    AmoebaGraph Gremlin Server listening on 0.0.0.0:8182 (TLS), database social
+    Certificate SHA-256 fingerprint: 3F:A1:...
+    Self-signed certificate: /tmp/tls/cert.pem
+
+Copy `cert.pem` to the clients, which trust it explicitly, and check its fingerprint
+(`openssl x509 -in cert.pem -noout -fingerprint -sha256`). The certificate names `localhost`, `127.0.0.1`, `::1`, the
+`--host` address (unless `0.0.0.0` or `::`), the machine's name and its interfaces' addresses, and each `--tls-name`.
+The key, `key.pem`, is readable by its owner only. Later starts reuse the pair as it is, whatever the names given;
+delete both files to generate a new one. Several `serve` processes on one machine may share the directory.
+
+With a certificate of your own, such as Let's Encrypt's:
+
+    LE=/etc/letsencrypt/live/db.example.com
+    sbt "run serve /tmp/aspen-test/aspen-client-config.yaml --host 0.0.0.0 \
+        --tls-cert $LE/fullchain.pem --tls-key $LE/privkey.pem social"
+
+The files are read once, at start (the user running `serve` must be able to read the key): a renewed certificate
+takes effect when `serve` restarts. Let certbot restart it after each renewal, for instance with a systemd unit
+`amoebagraph-serve`:
+
+    certbot renew --deploy-hook 'systemctl restart amoebagraph-serve'
+
+Clients connect with `wss://`, trust the certificate (a certificate from a public authority needs nothing more), and
+log in. A wrong password and an unknown user are refused alike; a client with no credentials is refused too.
+
+Java, trusting `cert.pem`:
+
+```java
+import io.netty.handler.ssl.SslContextBuilder;
+import java.io.File;
+
+Cluster cluster = Cluster.build("db.example.com").port(8182)
+    .enableSsl(true)
+    .sslContext(SslContextBuilder.forClient().trustManager(new File("cert.pem")).build())
+    .credentials("alice", password)
+    .create();
+GraphTraversalSource g = traversal().with(DriverRemoteConnection.using(cluster, "g"));
+```
+
+With a Let's Encrypt certificate, `.enableSsl(true).credentials("alice", password)` is enough.
+
+Python, trusting `cert.pem`:
+
+```python
+import ssl
+from gremlin_python.driver.aiohttp.transport import AiohttpTransport
+from gremlin_python.driver.driver_remote_connection import DriverRemoteConnection
+from gremlin_python.process.anonymous_traversal import traversal
+
+context = ssl.create_default_context(cafile='cert.pem')
+connection = DriverRemoteConnection('wss://db.example.com:8182/gremlin', 'g',
+                                    username='alice', password=password,
+                                    transport_factory=lambda: AiohttpTransport(ssl_options=context))
+g = traversal().with_(connection)
+```
+
+With a Let's Encrypt certificate, leave out `transport_factory`.

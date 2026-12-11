@@ -35,8 +35,8 @@ Package root: `src/main/scala/io/github/aspen_ddp/amoebagraph_tinkerpop/`
 | `codec` | `IdCodec`, `ValueCodec`: ids and property values to and from AmoebaGraph's bytes |
 | `impl` | `Blocking` (awaiting futures, error translation), `WalkIterator` (a push walk as a `CloseableIterator`) |
 | `strategy` | `AmoebaGraphStep`, `AmoebaGraphStepStrategy` |
-| `server` | `GremlinService`: Gremlin Server configured in code; `GremlinLangOnly` and its channelizer, refusing what Groovy would evaluate; `OriginCheck`, refusing WebSocket handshakes of web pages of other origins; `ServedTraversalSource`, refusing `io()` |
-| `cmdline` | `TinkerpopArgs`, `Main`: the command line program |
+| `server` | `GremlinService`: Gremlin Server configured in code, open or secured (`Security`); `GremlinLangOnly` and its channelizer, refusing what Groovy would evaluate and running authentication off the event loops; `OriginCheck`, refusing WebSocket handshakes of web pages of other origins; `ServedTraversalSource`, refusing `io()`; `ServerTls` (`TlsSetting`, `LoadedTls`) and `SelfSigned`, the TLS context and `--tls-dir`'s certificate; `AmoebaAuthenticator`, logins against the database's users; `UserRefresh`, their snapshot, reloaded every 10 seconds |
+| `cmdline` | `TinkerpopArgs` (with `TlsOptions`), `Main`: the command line program |
 
 Tests, in `src/test/scala/io/github/aspen_ddp/amoebagraph_tinkerpop/`: `BlockingAspen` (a real-threaded in-memory
 Aspen that application threads may block on; `BlockingAspen.shared` for the conformance suites), `BoundarySuite`, a
@@ -64,6 +64,7 @@ Some feature scenarios alone, by a regular expression on their names:
 - Unsupported TinkerPop features are declared unsupported in `Graph.Features`, never faked. Each conformance opt-out
   (`@OptOut`, or a feature scenario skipped in `AmoebaWorld`) carries its test name and a one-line reason and is listed
   in `docs/Design.md`, section "Conformance"
-- `serve` defaults: `--host 127.0.0.1`, `--port 8182`, `--workers 256`, `--evaluation-timeout 10m`
+- `serve` defaults: `--host 127.0.0.1`, `--port 8182`, `--workers 256`, `--evaluation-timeout 10m`, no TLS. Open (no
+  TLS) only on a loopback host and for a database with no users; with TLS, logins are always required
 - Aspen's invariants apply to any direct Aspen use: every transaction updates each object at most once, contains a pin,
   and stores the pointer of every object it allocates

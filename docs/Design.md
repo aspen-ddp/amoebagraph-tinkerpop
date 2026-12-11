@@ -28,7 +28,7 @@ rather than serving an empty new database.
 
 Not included (this version): property indexes (lookups by property value scan), multi-properties and meta-properties,
 `GraphComputer`, graph variables, full-text or geo search, Groovy script evaluation and `io()` in the server, and
-server authentication or TLS.
+authorization in the server: every user who logs in reads and changes the whole database.
 
 ## Identifiers
 
@@ -232,13 +232,15 @@ Not applied on a `GraphComputer` (not supported).
 
 ## Server
 
-`server.GremlinService.start(graph, options)` runs Gremlin Server (3.8.2) in the calling JVM, configured in code: no
-YAML file and no `graphs` entries. It starts the server, then puts the one graph into the server's `GraphManager` as
-`graph` with its traversal source as `g`. The settings it sets:
+`server.GremlinService.start(graph, options, security)` runs Gremlin Server (3.8.2) in the calling JVM, configured in
+code: no YAML file and no `graphs` entries. It starts the server, then puts the one graph into the server's
+`GraphManager` as `graph` with its traversal source as `g`. The settings it sets:
 
-- `host` (default `127.0.0.1`) and `port` (default `8182`, Gremlin Server's). There is no authentication or TLS.
-  Listening on loopback keeps out other hosts only: every user and process of the host can connect. Another host
-  opens the server to the network. Web pages are kept out by the `Origin` check below.
+- `host` (default `127.0.0.1`) and `port` (default `8182`, Gremlin Server's). Open (no `security`), there is no
+  authentication or TLS: listening on loopback keeps out other hosts only, and every user and process of the host can
+  connect. `serve` allows open only on loopback (below). Web pages are kept out by the `Origin` check below.
+- TLS and authentication, with a `server.Security` (below): the TLS context and the users logins are checked
+  against.
 - `Origin` check. Gremlin Server checks no WebSocket `Origin`, so any web page in a browser that reaches the server (a
   local one, for loopback) could open `ws://127.0.0.1:8182/gremlin` and read, change or delete the whole database, and
   a DNS-rebinding page the same through a name of the attacker's resolving to the server. The channelizer puts
@@ -299,6 +301,60 @@ Gremlin Server's Groovy cannot be left out of the dependencies, though it is nev
 `gremlin-groovy` fails at start (`ServerGremlinExecutor` holds a `groovy.engine.GremlinExecutor`), and excluding
 Groovy itself (`org.apache.groovy`) fails too (`GremlinExecutor` loads `GroovyScriptEngineImpl`).
 
+**Secured: TLS and authentication.** The server is open or secured, never one of the two alone: a password never
+crosses an unencrypted connection, and a non-loopback server is never open. The users are AmoebaGraph's, stored in the
+database's root (`GraphDatabase.putUser`, `removeUser`, `users`; the `amoebagraph add-user`, `remove-user` and
+`list-users` commands); every user who logs in has full read and write access.
+
+- TLS (`server.ServerTls`). `ServerTls.load(setting, host)` turns a `TlsSetting` into a `LoadedTls`: a Netty
+  `SslContext` (TLS 1.2 and 1.3 only), handed to Gremlin Server with `SslSettings.overrideSslContext` (its own key
+  store setting reads JKS or PKCS#12 only, not PEM), the leaf certificate and, for a generated one, its `cert.pem`.
+  `Files(cert, key)` reads a PEM chain, leaf first, and a PKCS#8 PEM key, RSA or EC, unencrypted: Let's Encrypt's
+  `fullchain.pem` and `privkey.pem` as they are. A file missing or unreadable, or a key that does not match the
+  certificate (a signature made with it does not verify with the certificate's key), is a `TlsError`, one line naming
+  the file. Both are read once, at start: **a renewed certificate takes effect on restart**, which suits a crash-only
+  program and certbot's `--deploy-hook` restarting `serve`.
+- Self-signed certificates (`server.SelfSigned`, `TlsSetting.Directory(dir, extraNames)`). When `dir` holds neither
+  `cert.pem` nor `key.pem`, it is created (mode 0700) and an EC P-256 key and a certificate are generated: subject
+  `CN=AmoebaGraph Gremlin Server`, valid 10 years (from an hour back, for clock skew), `CA:false`, `serverAuth`, and as
+  subject alternative names `localhost`, `127.0.0.1`, `::1`, the `--host` value unless a wildcard, the machine's name
+  (plain and canonical), every address of its network interfaces, and every extra name (a name or an address). The
+  certificate is built and signed first; then `key.pem` (0600) is written with Aspen's `SecretFile`, `createNew`; then
+  `cert.pem` (0644) is written beside it under a temporary name and moved into place atomically. Two processes
+  generating at once in one directory end up with one pair: only the process whose `createNew` of `key.pem` wins
+  writes `cert.pem`, and the other waits for it (up to 5 seconds) and reads the winner's. Only an I/O failure or a
+  crash between the two writes leaves `key.pem` alone. Later starts use the files as they are: a changed `--host` or
+  `--tls-name` does not regenerate them; deleting them does. A directory holding one of the two only, a `dir` that is
+  a file, and a write that fails (a directory that cannot be written) are `TlsError`s.
+- Authentication (`server.AmoebaAuthenticator`). Gremlin Server's `authentication.authenticator`, given its
+  `UserRefresh` through `authentication.config` (an in-code map: no static state). It answers SASL PLAIN, the only
+  mechanism `WebSocketChannelizer`'s `SaslAuthenticationHandler` uses, with an `AuthenticatedUser` of the name. A
+  wrong password and an unknown name fail alike (`UNAUTHORIZED`, "Username and/or password are incorrect"), logged at
+  info with the remote address and the name (control characters escaped, cut to 256 characters). A client sending no
+  credentials is answered with an `AUTHENTICATE` challenge it must answer: the Java driver, holding none, fails the
+  request itself (`FORBIDDEN`). Nothing a client sends before it has logged in is run (`AuthenticationSuite`).
+- The authentication thread pool. `SaslAuthenticationHandler` calls the authenticator from `channelRead`, and a
+  check hashes the password with the full 600 000 PBKDF2-HMAC-SHA256 iterations AmoebaGraph stores: about 95 ms per
+  check, measured on a 12th Gen Intel Core i9-12900K (5 `UserSnapshot.check` calls of a correct password timed after
+  a warm-up, three rounds: 94, 95 and 99 ms). On a Netty event loop that would stall the I/O of every connection of
+  the loop, so `GremlinLangOnlyChannelizer` re-adds the handler at its place in each channel's pipeline on
+  `AuthExecutors`, a `DefaultEventExecutorGroup` of 4 daemon threads named `amoebagraph-auth`, shared by every server
+  of the JVM: at most 4 logins hash at once, about 40 a second. The handler is `@Sharable`, its state in channel
+  attributes. One consequence: requests a client sends while its login is in progress are handed on from the auth
+  thread, so an in-session request reaching the event loop in that gap could overtake them (sessionless requests have
+  no order anyway).
+- The users (`server.UserRefresh`). The authenticator never reads Aspen: it checks against `UserRefresh.current`, an
+  immutable `UserSnapshot` hashed and compared in memory. The first snapshot is the one `serve` reads before
+  listening; it is then reloaded every 10 seconds (`GremlinService.Options.userRefresh`) on a daemon thread of its
+  own, `amoebagraph-user-refresh`, never the Aspen client's context. A user added or removed takes effect within about
+  10 seconds. A load that fails, or takes longer than the interval, keeps the last snapshot and logs a warning, so an
+  Aspen outage neither locks everyone out nor cuts a removal short for longer than it lasts. A refresh finding no users
+  keeps the server serving, with no one able to log in. A connection already logged in stays so: removing its user
+  does not cut it (`AuthenticationSuite`).
+
+The `Origin` check is the same in both modes: secured, it is defence in depth, since a page cannot log in without a
+password.
+
 **The `serve` command.** `cmdline.Main` is the `amoebagraph-tinkerpop` program, on Aspen's `CommandLineProgram` as
 `amoebagraph` and `amoebafs` are. `serve <client-config-file> [options] <database-name>`, modelled on `amoebafs serve`:
 
@@ -306,21 +362,47 @@ Groovy itself (`org.apache.groovy`) fails too (`GremlinExecutor` loads `GroovySc
 |---|---|---|
 | `--bootstrap-host <host[:port]>` | the cached hosts | Aspen's standard option |
 | `--network-cache-dir <dir>` | none | the Aspen network's cache across restarts; not shared by two processes |
-| `--host <address>` | `127.0.0.1` | |
+| `--host <address>` | `127.0.0.1` | any but a loopback address needs TLS |
 | `--port <port>` | `8182` | 1 to 65535 |
 | `--workers <count>` | `256` | Gremlin Server's `gremlinPool`, at least 1 |
 | `--evaluation-timeout <duration>` | `10m` | positive, such as `30s` |
+| `--tls-cert <file>` | none | PEM certificate chain, leaf first; needs `--tls-key` |
+| `--tls-key <file>` | none | its PEM private key (PKCS#8, RSA or EC, unencrypted); needs `--tls-cert` |
+| `--tls-dir <dir>` | none | the self-signed certificate's directory; excludes `--tls-cert` and `--tls-key` |
+| `--tls-name <name>` | none | repeatable: an extra DNS name or IP address for a certificate generated in `--tls-dir` |
+
+The TLS options set `GremlinService.Options.tls` (`TlsSetting`: `Off`, `Files` or `Directory`). The parser
+(`Main.checkArgs`) refuses, as usage errors: `--tls-cert needs --tls-key`, `--tls-key needs --tls-cert`, `--tls-dir
+excludes --tls-cert and --tls-key`, `--tls-name needs --tls-dir`, and, with no TLS, `--host <h> is not a loopback
+address: give --tls-cert and --tls-key, or --tls-dir`. Loopback (`Main.isLoopback`) is the name `localhost` in any
+case, an IPv4 literal in 127.0.0.0/8, or an IPv6 literal equal to `::1` in any spelling (Netty's `NetUtil` parses
+them). Nothing is resolved: any other name, and the wildcards `0.0.0.0` and `::`, are not loopback.
 
 It makes an Aspen client registering `GraphDatabase.typeFactories`, loads the database (waiting at most 10 seconds;
 an absent one prints `Error: database '<name>' not found`, and one not loaded in time `Error: database '<name>' did
-not load within 10 seconds`, and exits 1; it never creates one), starts `GremlinService`
-on `AmoebaTinkerGraph.open(db)`, prints `AmoebaGraph Gremlin Server listening on <host>:<port>, database <name>`, and
-blocks the main thread forever (crash-only: it is stopped by killing it). A `--host` that is not a loopback address
-(`0.0.0.0` included) adds `Warning: no authentication; anyone who can reach <host>:<port> can read and change the
-database`. A server that cannot start (a port in use) prints a one-line error and exits 1. `list <client-config-file>`
-lists the databases, as `amoebagraph list` does. `Main.startServing(client, name, options)` is everything of `serve`
-after the client is made, which the tests run against the in-memory Aspen. `sbt run` forks a JVM with the flags of
-"Operational requirements".
+not load within 10 seconds`, and exits 1; it never creates one), and reads its users (within the same 10 seconds).
+Then, by mode:
+
+- Open (no TLS option): the database must have no users. One with users is protected, even on loopback: `Error:
+  database '<name>' has users; give --tls-dir, or --tls-cert and --tls-key`, exit 1. Adding a user to a database
+  already served open takes effect at the server's next start.
+- Secured (`--tls-cert` and `--tls-key`, or `--tls-dir`), the same on loopback as elsewhere: the database must have
+  users, or no one could log in: `Error: database '<name>' has no users; add one with amoebagraph add-user`, exit 1
+  (checked before any certificate is generated). A TLS setting that cannot be used prints `Error: TLS: <the
+  TlsError's message>` and exits 1.
+
+It then starts `GremlinService` on `AmoebaTinkerGraph.open(db)`, secured with `Security(tls, UserRefresh)` and the
+refresh started, prints its announcement (`Main.announcement`), and blocks the main thread forever (crash-only: it is
+stopped by killing it). Open: `AmoebaGraph Gremlin Server listening on <host>:<port>, database <name>`. Secured:
+`AmoebaGraph Gremlin Server listening on <host>:<port> (TLS), database <name>`, then `Certificate SHA-256 fingerprint:
+<fp>` (the leaf's DER encoding, uppercase hex pairs joined by `:`) and, for a generated certificate, `Self-signed
+certificate: <path of cert.pem>`, so a client can verify, pin or trust it. A server that cannot start (a port in use)
+prints a one-line error and exits 1. `list <client-config-file>` lists the databases, as `amoebagraph list` does.
+`Main.startServing(client, name, options)` is everything of `serve` after the client is made, which the tests run
+against the in-memory Aspen. `sbt run` forks a JVM with the flags of "Operational requirements".
+
+**Server limits.** A renewed certificate takes effect on restart: there is no reload. There is no authorization: every
+user has full access. Users are per database. Logins hash on 4 threads, about 40 a second.
 
 **Transactions over the wire.** A sessionless request runs on one worker thread, and Gremlin Server commits the graph's
 transaction when it succeeds and rolls it back when it fails: one request, one AmoebaGraph transaction. A remote
