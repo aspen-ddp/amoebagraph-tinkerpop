@@ -427,6 +427,12 @@ separate class loader. `netty-all` 4.2 also brings modules 4.1's did not (HTTP/3
 protobuf codecs); nothing else on the class path changes. A Netty module added to the build later goes into the
 override list too.
 
+**An application's build repeats the overrides.** `dependencyOverrides` is not published in the POM, so an
+application depending on this jar resolves Gremlin Server's own versions: Netty 4.1 jars mixed with Aspen's 4.2, and
+SnakeYAML 2.0 (below), with which `ClientSession.open` and `GraphFactory.open(conf)` fail `NoSuchMethodError`. Its
+build must force Netty 4.2.19 for every module in `build.sbt`'s list and SnakeYAML 1.25; README, "Embedded use", has
+the sbt lines to copy.
+
 **Opening from a configuration.** `GraphFactory.open(conf)` with `gremlin.graph` set to
 `io.github.aspen_ddp.amoebagraph_tinkerpop.AmoebaTinkerGraph` reaches the companion's `open(Configuration)` (Scala's
 static forwarder). Keys: `amoebagraph.client-config`, the path of the Aspen client configuration file (required);
@@ -440,8 +446,10 @@ Aspen client, registering `GraphDatabase.typeFactories`, and `close()` shuts tha
 `open(conf)` and `list` all fail with a `NoSuchMethodError`, which the in-memory tests never see). `build.sbt` pins
 Aspen's 1.25 (`dependencyOverrides`). 2.0's API is used only by YAML-file loaders this project never calls: Gremlin
 Server's `Settings.read` (its settings are made in code), commons-configuration's `YAMLConfiguration` and Groovy's
-sandbox settings. `MainSuite` loads YAML through Aspen to keep it so.
+sandbox settings. `MainSuite` loads YAML through Aspen to keep it so. Revisit the pin if Aspen moves to SnakeYAML 2.x.
 
-The test JVM runs with `--enable-native-access=ALL-UNNAMED` (zstd-jni and Netty load native code) and
-`--sun-misc-unsafe-memory-access=allow` (Scala's lazy vals), which silence the JDK's warnings at startup; so does the
-JVM `sbt run` forks for the program. The tests' JVM also opens `java.base` packages to Gryo (see Conformance).
+**JDK.** JDK 22 or later, as Aspen needs. The test JVM runs with `--enable-native-access=ALL-UNNAMED` (zstd-jni and
+Netty load native code) and, on JDK 23 and later, `--sun-misc-unsafe-memory-access=allow` (Scala's lazy vals), which
+silence the JDK's warnings at startup; so does the JVM `sbt run` forks for the program. The second flag exists from JDK
+23 only and an unknown flag stops the JVM, so `build.sbt` adds it only when the JDK sbt runs on (which the forked JVMs
+use) is 23 or later (`quietJdkFlags`). The tests' JVM also opens `java.base` packages to Gryo (see Conformance).

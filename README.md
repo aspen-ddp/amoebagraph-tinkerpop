@@ -16,7 +16,7 @@ design; open work is in `Backlog.txt`.
 
 ## Building
 
-AmoebaGraph and Aspen are not published to a public repository yet. Run `sbt publishLocal` in an Aspen checkout, then
+It needs JDK 22 or later, as Aspen does. AmoebaGraph and Aspen are not published to a public repository yet. Run `sbt publishLocal` in an Aspen checkout, then
 in an AmoebaGraph checkout (and again after any change to either), then:
 
     sbt test
@@ -48,6 +48,30 @@ val g = traversal().`with`(graph)
 g.addV("person").property(T.id, 1L).property("name", "ann").iterate()
 graph.tx().commit()
 ```
+
+The application's build must repeat two dependency overrides of this project's `build.sbt`, which a published POM
+does not carry: without them SnakeYAML 2.0 (from `gremlin-core`) evicts Aspen's 1.25, and `ClientSession.open` and
+`GraphFactory.open(conf)` fail with `NoSuchMethodError`; and Netty 4.1 jars (from Gremlin Server) mix with Aspen's
+4.2. In sbt:
+
+```scala
+val nettyVersion = "4.2.19.Final"
+dependencyOverrides ++= Seq(
+  "netty-all", "netty-common", "netty-buffer", "netty-transport", "netty-handler", "netty-resolver",
+  "netty-codec", "netty-codec-base", "netty-codec-dns", "netty-codec-haproxy", "netty-codec-http",
+  "netty-codec-http2", "netty-codec-memcache", "netty-codec-mqtt", "netty-codec-redis", "netty-codec-smtp",
+  "netty-codec-socks", "netty-codec-stomp", "netty-codec-xml", "netty-handler-proxy", "netty-handler-ssl-ocsp",
+  "netty-resolver-dns", "netty-resolver-dns-classes-macos", "netty-resolver-dns-native-macos",
+  "netty-transport-classes-epoll", "netty-transport-classes-kqueue", "netty-transport-native-epoll",
+  "netty-transport-native-kqueue", "netty-transport-native-unix-common", "netty-transport-rxtx",
+  "netty-transport-sctp", "netty-transport-udt",
+).map("io.netty" % _ % nettyVersion)
+dependencyOverrides += "org.yaml" % "snakeyaml" % "1.25"
+```
+
+(Maven: the same versions in `<dependencyManagement>`.) On JDK 23 and later, run the JVM with
+`--enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow` to silence the JDK's warnings at startup
+(the second flag does not exist before JDK 23).
 
 Or through TinkerPop's `GraphFactory`, which makes an Aspen client of its own (closed with the graph):
 

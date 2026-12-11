@@ -5,6 +5,11 @@ val amoebagraphVersion = "0.1-SNAPSHOT"
 val tinkerpopVersion = "3.8.2"
 // Aspen's Netty. Gremlin Server and its driver bring 4.1 (through netty-all); every module is forced to this one
 val nettyVersion = "4.2.19.Final"
+// The flags that silence the JDK's warnings at startup: native access (zstd-jni, Netty) and sun.misc.Unsafe (Scala's
+// lazy vals). The forked JVMs are the JDK sbt runs on (no javaHome is set). --sun-misc-unsafe-memory-access exists
+// from JDK 23 only, and an unknown flag stops the JVM: left out on JDK 22, the oldest Aspen runs on
+val quietJdkFlags = Seq("--enable-native-access=ALL-UNNAMED") ++
+  (if (java.lang.Runtime.version().feature() >= 23) Seq("--sun-misc-unsafe-memory-access=allow") else Nil)
 
 lazy val root = (project in file(".")).
   settings(
@@ -41,7 +46,9 @@ lazy val root = (project in file(".")).
     ),
 
     // One Netty: every module Gremlin Server's netty-all pulls in, at Aspen's version. Left alone, 4.1's netty-codec
-    // repeats classes of 4.2's netty-codec-base, and which copy loads would depend on the class path's order
+    // repeats classes of 4.2's netty-codec-base, and which copy loads would depend on the class path's order.
+    // dependencyOverrides are not published in the POM: an application depending on this jar repeats them (README,
+    // "Embedded use")
     dependencyOverrides ++= Seq(
       "netty-all", "netty-common", "netty-buffer", "netty-transport", "netty-handler", "netty-resolver",
       "netty-codec", "netty-codec-base", "netty-codec-dns", "netty-codec-haproxy", "netty-codec-http",
@@ -55,19 +62,18 @@ lazy val root = (project in file(".")).
     // Aspen's SnakeYAML. gremlin-core brings 2.0, which would evict Aspen's 1.25 and lacks the SafeConstructor()
     // Aspen reads every YAML file with: no client config would load. 2.0's API is needed only by YAML-file loaders
     // this project never calls (Gremlin Server's Settings.read, commons-configuration's YAMLConfiguration, Groovy's
-    // sandbox settings)
+    // sandbox settings). Not in the POM either: an application repeats it. Revisit if Aspen moves to SnakeYAML 2.x
     dependencyOverrides += "org.yaml" % "snakeyaml" % "1.25",
 
     // The program (sbt 'run serve ...') runs in a JVM of its own: it ends with System.exit, and serve never returns
     Compile / run / fork := true,
-    Compile / run / javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow"),
+    Compile / run / javaOptions ++= quietJdkFlags,
     Compile / run / outputStrategy := Some(StdoutOutput),
     Compile / run / connectInput := true,
 
     // TinkerPop's suites and Netty prefer a clean JVM
     Test / fork := true,
-    // The JDK's warnings at startup: native access (zstd-jni, Netty) and sun.misc.Unsafe (Scala's lazy vals)
-    Test / javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow"),
+    Test / javaOptions ++= quietJdkFlags,
     // TinkerPop's suites load their graph data with Gryo, whose Kryo reflects into the JDK's classes: the openings
     // TinkerPop's own build gives its tests on JDK 17 and later (its jdk17JvmArgs)
     Test / javaOptions ++= Seq(
