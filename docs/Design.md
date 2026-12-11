@@ -106,9 +106,9 @@ does (`v[1]`).
 - A read through a handle whose vertex is gone (removed in this transaction, or committed as removed) fails an
   `IllegalStateException`, "Vertex with id … was removed.", as TinkerGraph's do (TinkerPop 3.8 has no
   `Element.Exceptions.elementAlreadyRemoved`): its properties, and the walks of its `edges` and `vertices`, whose
-  `hasNext` throws it in place of AmoebaGraph's `VertexNotFound` (`VertexSuite`). A write through it is buffered as it is, unread: it fails the commit
-  (`VertexNotFound`, as a `TransactionException`). Reading before every write would put the vertex in the read set,
-  turning concurrent writes to its other properties into read conflicts.
+  `hasNext` throws it in place of AmoebaGraph's `VertexNotFound` (`VertexSuite`). A write through it is buffered as it
+  is, unread: it fails the commit (`VertexNotFound`, as a `TransactionException`). Reading before every write would put
+  the vertex in the read set, turning concurrent writes to its other properties into read conflicts.
 - `addVertex` with a supplied id (`T.id`) reads the vertex in the transaction first and fails
   `Graph.Exceptions.vertexWithIdAlreadyExists` at once if there is one, as TinkerPop expects (AmoebaGraph alone fails
   only the commit, `IdAlreadyInUse`). The read joins the read set, so a racing creation fails the commit instead. An id
@@ -221,13 +221,13 @@ the step's ids), modelled on TinkerGraph's `TinkerGraphStepStrategy` and `Tinker
 
 Every folded container still filters what the iterator yields, so the results are those of the traversal without the
 strategy; only the walk changes. The label walks are the transaction's, as the full walks are: inside an open
-transaction they include its uncommitted adds and leave out its uncommitted removes (`LabelWalkSuite`, against the
-same traversal `withoutStrategies(AmoebaGraphStepStrategy)`). Other predicates on the label (`neq`, `without`, text predicates) and property `has`
-steps walk every element and filter: there are no property indexes. Unlike TinkerGraph's step, which copies its
-matches into a list, the iterator is lazy over the walk: a traversal that stops early (`limit()`) ends the walk when
-the traversal closes its steps, and the step closes its previous iterator when it supplies another or is reset. A
-cloned step (`traversal.clone()`, even of a traversal under way) has its own containers and its own walk, and never
-closes the original's.
+transaction they include its uncommitted adds and leave out its uncommitted removes (`LabelWalkSuite`, against the same
+traversal `withoutStrategies(AmoebaGraphStepStrategy)`). Other predicates on the label (`neq`, `without`, text
+predicates) and property `has` steps walk every element and filter: there are no property indexes. Unlike TinkerGraph's
+step, which copies its matches into a list, the iterator is lazy over the walk: a traversal that stops early (`limit()`)
+ends the walk when the traversal closes its steps, and the step closes its previous iterator when it supplies another or
+is reset. A cloned step (`traversal.clone()`, even of a traversal under way) has its own containers and its own walk,
+and never closes the original's.
 Not applied on a `GraphComputer` (not supported).
 
 ## Server

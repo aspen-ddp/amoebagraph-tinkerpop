@@ -75,9 +75,9 @@ Threaded transactions
 WalkIterator race tests
   impl.WalkIterator, its suite; strategy.LabelWalkSuite
   WalkIterator's handover is reasoned safe for its races, but tested only along ordinary paths. Notes:
-  - Stress tests: close() from another thread while the consumer is blocked in hasNext; the Cleaner closing a
-    dropped iterator's handover against the consumer's last calls and the walk's fn handing over an element; interrupt during a wait; many
-    iterations of each, checking that every walk ends and no hasNext hangs.
-  - Replace the thread-count checks (LabelWalkSuite "limit over a label walk ends it", and WalkIteratorSuite "abandoned walks hold no threads") with
-    assertions that the walk itself ended (its future completed, or its pending fn failed WalkClosed): thread counts
-    depend on the JVM's other threads and can pass with a leaked walk or fail without one.
+  - Stress tests: close() from another thread while the consumer is blocked in hasNext; the Cleaner closing a dropped
+    iterator's handover against the consumer's last calls and the walk's fn handing over an element; interrupt during a
+    wait; many iterations of each, checking that every walk ends and no hasNext hangs.
+  - Replace the thread-count checks (LabelWalkSuite "limit over a label walk ends it", and WalkIteratorSuite "abandoned
+    walks hold no threads") with assertions that the walk itself ended (its future completed, or its pending fn failed
+    WalkClosed): thread counts depend on the JVM's other threads and can pass with a leaked walk or fail without one.

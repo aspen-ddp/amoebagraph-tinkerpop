@@ -16,8 +16,8 @@ design; open work is in `Backlog.txt`.
 
 ## Building
 
-It needs JDK 22 or later, as Aspen does. AmoebaGraph and Aspen are not published to a public repository yet. Run `sbt publishLocal` in an Aspen checkout, then
-in an AmoebaGraph checkout (and again after any change to either), then:
+It needs JDK 22 or later, as Aspen does. AmoebaGraph and Aspen are not published to a public repository yet. Run
+`sbt publishLocal` in an Aspen checkout, then in an AmoebaGraph checkout (and again after any change to either), then:
 
     sbt test
 
@@ -123,8 +123,8 @@ WebSocket handshake whose `Origin` header is not the server's own, which every b
 `Origin` (gremlinpython) or their own connection's (the Java driver: `http://<host it connected to>:<port>`) pass when
 that host is `localhost`, a loopback or interface address of the server's machine, the `--host` name, or the machine's
 own name. A Java driver connecting through another name for the machine, or through a forwarded port (Docker's
-`-p 9000:8182`), is refused: connect by address, or to the server's own port. Requests cannot reach the server's files or run code: `io()` is
-refused, and so are Groovy scripts and lambdas.
+`-p 9000:8182`), is refused: connect by address, or to the server's own port. Requests cannot reach the server's files
+or run code: `io()` is refused, and so are Groovy scripts and lambdas.
 
 ### Java
 
