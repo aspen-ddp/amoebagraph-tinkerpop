@@ -47,11 +47,15 @@ final class BlockingAspen:
     * attempt at each, so reads issued before then are flaky
     */
   def newDatabase(config: DatabaseConfig => DatabaseConfig = identity): GraphDatabase =
+    newNamedDatabase(config)._2
+
+  /** As `newDatabase`, with the unique name it was given */
+  def newNamedDatabase(config: DatabaseConfig => DatabaseConfig = identity): (String, GraphDatabase) =
     val allocator = PoolObjectAllocatorId(net.radicle.poolId)
     val name = s"db-${databases.incrementAndGet()}"
     val db = Await.result(GraphDatabase.create(client, name, config(DatabaseConfig(allocator, allocator))), 60.seconds)
     Await.result(net.waitForTransactionsToComplete(), 60.seconds)
-    db
+    (name, db)
 
   /** Stops the pump, the host's threads and the client. Crash-only: whatever is in flight is dropped. The client's
     * pool is left to idle out

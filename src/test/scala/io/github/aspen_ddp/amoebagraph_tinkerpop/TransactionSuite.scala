@@ -3,14 +3,17 @@ package io.github.aspen_ddp.amoebagraph_tinkerpop
 import io.github.aspen_ddp.amoebagraph.error.ReadConflict
 import org.apache.tinkerpop.gremlin.structure.{T, Vertex}
 import org.apache.tinkerpop.gremlin.structure.util.TransactionException
+import org.apache.tinkerpop.gremlin.process.traversal.util.TraversalInterruptedException
 import org.scalatest.BeforeAndAfterAll
+import org.scalatest.concurrent.Eventually
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
+import org.scalatest.time.{Millis, Seconds, Span}
 
 import java.util.concurrent.{ExecutionException, ExecutorService, Executors}
 
 /** The thread-local transaction: each thread's reads and writes, commit and rollback */
-class TransactionSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll:
+class TransactionSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll with Eventually:
 
   private val aspen = BlockingAspen()
 
@@ -95,3 +98,21 @@ class TransactionSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll:
       on(a)(v.value[String]("name")) shouldBe "b"
       on(b)(v.value[String]("name")) shouldBe "c"
       on(b)(graph.tx().rollback())
+
+  test("an interrupted commit fails TransactionException, may have committed, and keeps the interrupt"):
+    val graph = newGraph()
+    withThreads: (worker, _) =>
+      val (thrown, flagged) = on(worker):
+        graph.addVertex(T.id, "v")
+        // The commit starts, and the wait for it is interrupted at once
+        Thread.currentThread.interrupt()
+        val e = intercept[TransactionException](graph.tx().commit())
+        (e, Thread.interrupted())
+      thrown.getCause shouldBe a[TraversalInterruptedException]
+      thrown.getMessage should include ("may have committed")
+      flagged shouldBe true
+    // It ran on, and committed
+    eventually(timeout(Span(30, Seconds)), interval(Span(100, Millis))):
+      // Each look in a new transaction: one remembers what it read
+      graph.tx().rollback()
+      graph.vertices("v").hasNext shouldBe true

@@ -1,0 +1,167 @@
+package io.github.aspen_ddp.amoebagraph_tinkerpop.server
+
+import io.github.aspen_ddp.amoebagraph.{GraphDatabase, TypedId}
+import io.github.aspen_ddp.amoebagraph_tinkerpop.BlockingAspen
+import io.github.aspen_ddp.amoebagraph_tinkerpop.cmdline.Main
+import org.apache.tinkerpop.gremlin.driver.{Client, Cluster, RequestOptions}
+import org.apache.tinkerpop.gremlin.driver.exception.ResponseException
+import org.apache.tinkerpop.gremlin.driver.remote.DriverRemoteConnection
+import org.apache.tinkerpop.gremlin.process.traversal.AnonymousTraversalSource.traversal
+import org.apache.tinkerpop.gremlin.process.traversal.P
+import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.{GraphTraversalSource, __}
+import org.apache.tinkerpop.gremlin.server.GremlinServer
+import org.apache.tinkerpop.gremlin.process.traversal.Traverser
+import org.apache.tinkerpop.gremlin.structure.{T, Vertex}
+import org.apache.tinkerpop.gremlin.util.function.Lambda
+import org.apache.tinkerpop.gremlin.tinkergraph.structure.TinkerGraph
+import org.apache.tinkerpop.gremlin.util.Tokens
+import org.apache.tinkerpop.gremlin.util.message.{RequestMessage, ResponseStatusCode}
+import org.scalatest.concurrent.{ThreadSignaler, TimeLimitedTests}
+import org.scalatest.funsuite.AnyFunSuite
+import org.scalatest.matchers.should.Matchers
+import org.scalatest.time.{Seconds, Span}
+
+import java.io.ByteArrayOutputStream
+import java.net.ServerSocket
+import java.util.concurrent.{ExecutionException, TimeUnit}
+import scala.concurrent.Await
+import scala.concurrent.duration.*
+import scala.util.Using
+
+/** The `serve` command's server, started as the command starts it (`Main.startServing`) on a free port of 127.0.0.1,
+  * against the in-memory Aspen system, reached through `gremlin-driver`
+  */
+class ServeSuite extends AnyFunSuite with Matchers with TimeLimitedTests:
+
+  // No test may hang
+  val timeLimit: Span = Span(120, Seconds)
+  override val defaultTestSignaler = ThreadSignaler
+
+  private lazy val aspen = BlockingAspen.shared
+
+  private def freePort(): Int = Using.resource(new ServerSocket(0))(_.getLocalPort)
+
+  /** A new database served with `options` (on a free port), and a driver connected to it */
+  private def withServer(options: GremlinService.Options = GremlinService.Options())
+                        (body: (GraphDatabase, Cluster) => Unit): Unit =
+    val (name, db) = aspen.newNamedDatabase()
+    val port = freePort()
+    val out = new ByteArrayOutputStream()
+    val started = Console.withOut(out)(Main.startServing(aspen.client, name, options.copy(port = port)))
+    val server = started.getOrElse(fail(s"serve failed: $out"))
+    try
+      out.toString should include (s"AmoebaGraph Gremlin Server listening on 127.0.0.1:$port, database $name")
+      val cluster = Cluster.build("127.0.0.1").port(port).create()
+      try body(db, cluster)
+      finally cluster.close()
+    finally server.stop().join()
+
+  private def g(cluster: Cluster): GraphTraversalSource =
+    traversal().`with`(DriverRemoteConnection.using(cluster, "g"))
+
+  /** The server's error behind what the driver threw */
+  private def responseError(e: Throwable): ResponseException =
+    Iterator.iterate(e)(_.getCause).takeWhile(_ != null).collectFirst { case r: ResponseException => r }
+      .getOrElse(fail(s"no ResponseException in $e", e))
+
+  test("sessionless requests commit"):
+    withServer(): (db, cluster) =>
+      g(cluster).addV("p").property(T.id, 5L).iterate()
+      Await.result(db.getVertex(TypedId.LongId(5).toGraphId), 30.seconds).map(_.label) shouldBe Some("p")
+
+  test("remote transaction commits and rolls back"):
+    withServer(): (db, cluster) =>
+      val src = g(cluster)
+      val rolledBack = src.tx()
+      rolledBack.begin[GraphTraversalSource]().addV("p").property(T.id, 7L).iterate()
+      rolledBack.rollback()
+      src.V(7L).hasNext shouldBe false
+
+      val committed = src.tx()
+      committed.begin[GraphTraversalSource]().addV("p").property(T.id, 7L).iterate()
+      committed.commit()
+      src.V(7L).hasNext shouldBe true
+      Await.result(db.getVertex(TypedId.LongId(7).toGraphId), 30.seconds) shouldBe defined
+
+  test("integer ids over the wire"):
+    withServer(): (_, cluster) =>
+      val src = g(cluster)
+      src.addV("p").property(T.id, 1L).iterate()
+      src.V(Integer.valueOf(1)).hasNext shouldBe true
+      src.V("1").hasNext shouldBe false
+
+  test("a failing request leaves the server serving"):
+    withServer(): (_, cluster) =>
+      val src = g(cluster)
+      val e = intercept[Exception](src.addV("p").property("c", Character.valueOf('c')).iterate())
+      responseError(e).getResponseStatusCode should not be ResponseStatusCode.SUCCESS
+      src.V().count().next() shouldBe 0L
+
+  test("Groovy is refused: scripts of gremlin-groovy or no language, and lambdas; gremlin-lang is evaluated"):
+    withServer(): (_, cluster) =>
+      val client = cluster.connect[Client]()
+      try
+        def refused(script: String, options: RequestOptions): Unit =
+          withClue(s"$script: "):
+            val e = intercept[ExecutionException](client.submit(script, options).all().get(30, TimeUnit.SECONDS))
+            responseError(e).getResponseStatusCode shouldBe ResponseStatusCode.REQUEST_ERROR_INVALID_REQUEST_ARGUMENTS
+        refused("1+1", RequestOptions.build().language("gremlin-groovy").create())
+        refused("System.getProperty('user.name')", RequestOptions.build().language("gremlin-groovy").create())
+        // Gremlin Server's default language is gremlin-groovy
+        refused("1+1", RequestOptions.build().create())
+
+        val lang = RequestOptions.build().language("gremlin-lang").addAlias("g", "g").create()
+        client.submit("g.V().count()", lang).all().get(30, TimeUnit.SECONDS).get(0).getLong shouldBe 0L
+      finally client.close()
+
+      // A lambda in a traversal would be evaluated by the Groovy engine
+      val src = g(cluster)
+      src.addV("p").iterate()
+      val lambda = Lambda.function[Traverser[Vertex], AnyRef]("System.getProperty('user.name')")
+      val e = intercept[ExecutionException](src.V().map(lambda).promise(_.toList).get(30, TimeUnit.SECONDS))
+      responseError(e).getResponseStatusCode shouldBe ResponseStatusCode.REQUEST_ERROR_INVALID_REQUEST_ARGUMENTS
+      src.V().count().next() shouldBe 1L
+
+  test("a traversal over the evaluation timeout fails with a timeout, and its worker is freed"):
+    // One worker: a request whose walk ignored the interrupt would hold it, and the next request would wait behind it
+    withServer(GremlinService.Options(workers = 1, evaluationTimeout = 1.second)): (_, cluster) =>
+      val src = g(cluster)
+      src.addV("p").property(T.id, 1L).as("a").addE("self").to("a").iterate()
+      // Round a self-loop, one walk of its edges per loop, for far longer than the timeout. (Not times(n), which
+      // TinkerPop unrolls into n steps before evaluating anything)
+      val endless = src.V(1L).repeat(__.out()).until(__.loops().is(P.gt(10000000))).count()
+      // The driver's waits are not interruptible: bounded here, so that the test fails rather than hangs
+      val e = intercept[ExecutionException](endless.promise(_.next()).get(60, TimeUnit.SECONDS))
+      responseError(e).getResponseStatusCode shouldBe ResponseStatusCode.SERVER_ERROR_TIMEOUT
+      src.V().count().promise(_.next()).get(30, TimeUnit.SECONDS) shouldBe 1L
+
+  test("serve fails with a one-line error when the database does not exist"):
+    val out = new ByteArrayOutputStream()
+    val started = Console.withOut(out)(Main.startServing(aspen.client, "no-such-database",
+      GremlinService.Options(port = freePort())))
+    started shouldBe Left(1)
+    out.toString.trim shouldBe "Error: database 'no-such-database' not found"
+
+  test("a host other than loopback is announced with the no-authentication warning"):
+    Main.announcement("127.0.0.1", 8182, "g") shouldBe
+      List("AmoebaGraph Gremlin Server listening on 127.0.0.1:8182, database g")
+    Main.announcement("localhost", 8182, "g").size shouldBe 1
+    Main.announcement("0.0.0.0", 9000, "g") shouldBe List(
+      "AmoebaGraph Gremlin Server listening on 0.0.0.0:9000, database g",
+      "Warning: no authentication; anyone who can reach 0.0.0.0:9000 can read and change the database")
+
+  test("GremlinLangOnly refuses scripts not of gremlin-lang and traversals with lambdas"):
+    def eval(language: Option[String]) =
+      val b = RequestMessage.build(Tokens.OPS_EVAL).addArg(Tokens.ARGS_GREMLIN, "g.V()")
+      language.foreach(l => b.addArg(Tokens.ARGS_LANGUAGE, l))
+      b.create()
+    def bytecode(t: org.apache.tinkerpop.gremlin.process.traversal.Traversal.Admin[?, ?]) =
+      RequestMessage.build(Tokens.OPS_BYTECODE).processor("traversal")
+        .addArg(Tokens.ARGS_GREMLIN, t.getBytecode).create()
+    GremlinLangOnly.refusal(eval(Some("gremlin-lang"))) shouldBe None
+    GremlinLangOnly.refusal(eval(Some("gremlin-groovy"))) shouldBe defined
+    GremlinLangOnly.refusal(eval(None)) shouldBe defined
+    val src = traversal().`with`(TinkerGraph.open())
+    GremlinLangOnly.refusal(bytecode(src.V().out().asAdmin)) shouldBe None
+    val lambda = Lambda.function[Traverser[Vertex], AnyRef]("it.get()")
+    GremlinLangOnly.refusal(bytecode(src.V().map(lambda).asAdmin)) shouldBe defined

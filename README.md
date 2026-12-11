@@ -1,0 +1,129 @@
+# amoebagraph-tinkerpop
+
+amoebagraph-tinkerpop is an [Apache TinkerPop](https://tinkerpop.apache.org/) 3.8 graph provider over
+[AmoebaGraph](https://github.com/aspen-ddp/amoebagraph), a graph database library on
+[Aspen](https://github.com/aspen-ddp/aspen), a distributed transactional object store. It offers two ways in:
+
+- **Embedded:** TinkerPop's Structure API over an AmoebaGraph database, so a JVM application runs Gremlin traversals
+  in its own process, as an Aspen client.
+- **Server:** the `amoebagraph-tinkerpop serve` command hosts a database in Gremlin Server, so applications in any
+  language with a TinkerPop driver connect to it.
+
+One TinkerPop transaction commits as one AmoebaGraph transaction, so readers never see a partial change. Unsupported
+TinkerPop features (multi-properties, meta-properties, `GraphComputer`, graph variables) are declared unsupported,
+never faked, and lookups by property value scan: there are no property indexes yet. `docs/Design.md` describes the
+design; open work is in `Backlog.txt`.
+
+## Building
+
+AmoebaGraph and Aspen are not published to a public repository yet. Run `sbt publishLocal` in an Aspen checkout, then
+in an AmoebaGraph checkout (and again after any change to either), then:
+
+    sbt test
+
+## Creating a database
+
+This project opens and serves existing databases only, so that a mistyped name fails rather than serving an empty new
+database. Create one with AmoebaGraph's own program, against a running Aspen system (see Aspen's README for starting
+one):
+
+    amoebagraph create /tmp/aspen-test/aspen-client-config.yaml social aspen-bootstrap
+
+Every Aspen host of the system needs AmoebaGraph's jar loaded (see AmoebaGraph's README, "Registering AmoebaGraph's
+types"); this project adds no Aspen types of its own.
+
+## Embedded use
+
+```scala
+import io.github.aspen_ddp.amoebagraph.GraphDatabase
+import io.github.aspen_ddp.amoebagraph_tinkerpop.AmoebaTinkerGraph
+import org.apache.tinkerpop.gremlin.process.traversal.AnonymousTraversalSource.traversal
+
+// The application's Aspen client must register AmoebaGraph's types:
+//   ClientSession.createAspenClient(session, cacheDir, GraphDatabase.typeFactories)
+val db = Await.result(GraphDatabase.load(client, "social"), 10.seconds)
+val graph = AmoebaTinkerGraph.open(db)
+val g = traversal().`with`(graph)
+
+g.addV("person").property(T.id, 1L).property("name", "ann").iterate()
+graph.tx().commit()
+```
+
+Or through TinkerPop's `GraphFactory`, which makes an Aspen client of its own (closed with the graph):
+
+```properties
+gremlin.graph=io.github.aspen_ddp.amoebagraph_tinkerpop.AmoebaTinkerGraph
+amoebagraph.client-config=/tmp/aspen-test/aspen-client-config.yaml
+amoebagraph.database=social
+# optional
+amoebagraph.network-cache-dir=/var/cache/amoebagraph-tinkerpop
+```
+
+- `graph.tx()` is thread-local: each thread's reads and writes go through its own transaction, opened on first use and
+  ended by `commit()` or `rollback()`. A commit with no writes commits nothing. A failed commit throws a
+  `TransactionException` whose cause is AmoebaGraph's error: `ReadConflict` and `TooManyCollisions` mean nothing was
+  committed and the work can be run again; `CommitOutcomeUnknown` means it may have committed.
+- Ids are `Long` (any integral number is stored as one, so `g.V(1)` finds `1L`), `String` or `UUID`; without one, a
+  random UUID. Property values: booleans, numbers, strings, UUIDs, dates, byte arrays, and lists, sets and maps of them.
+- **Never block on the Aspen client's own execution context** (`client.clientContext`), as from a callback of one of
+  AmoebaGraph's futures. Every TinkerPop call blocks its thread on AmoebaGraph's futures, which complete on that
+  context: a call made there deadlocks.
+
+## Serving a database
+
+    sbt 'run serve /tmp/aspen-test/aspen-client-config.yaml social'
+
+`sbt run` runs the program in a JVM of its own, in the checkout's directory: give paths absolute or relative to the
+checkout. Options, before the database name:
+
+| Option | Default | |
+|---|---|---|
+| `--host <address>` | `127.0.0.1` | address to listen on |
+| `--port <port>` | `8182` | port to listen on |
+| `--workers <count>` | `256` | Gremlin Server's worker threads; each request holds one for its Aspen I/O |
+| `--evaluation-timeout <duration>` | `10m` | longest a request may run, such as `30s` |
+| `--network-cache-dir <dir>` | none | caches network lookups across restarts; not shared by two processes |
+| `--bootstrap-host <host[:port]>` | | fetches the bootstrap config from this host first |
+
+`list <client-config-file>` lists the databases. The server speaks GraphBinary, and evaluates traversals (without
+lambdas) and `gremlin-lang` scripts (with the alias `g`); Groovy scripts and lambdas are refused. A sessionless
+request commits when it succeeds; `g.tx()` (a session) spans requests until its `commit()` or `rollback()`. It is
+stopped by killing it.
+
+**There is no authentication or TLS.** Listening on loopback, the default, is the only protection. With `--host`
+another address (`0.0.0.0`, say), anyone who can reach the port can read and change the database, and `serve` prints a
+warning saying so.
+
+### Java
+
+```java
+import org.apache.tinkerpop.gremlin.driver.Cluster;
+import org.apache.tinkerpop.gremlin.driver.remote.DriverRemoteConnection;
+import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversalSource;
+import org.apache.tinkerpop.gremlin.structure.T;
+import static org.apache.tinkerpop.gremlin.process.traversal.AnonymousTraversalSource.traversal;
+
+Cluster cluster = Cluster.build("127.0.0.1").port(8182).create();
+GraphTraversalSource g = traversal().with(DriverRemoteConnection.using(cluster, "g"));
+
+g.addV("person").property(T.id, 1L).property("name", "ann").iterate();   // committed with the request
+long people = g.V().hasLabel("person").count().next();
+
+cluster.close();
+```
+
+### Python
+
+```python
+from gremlin_python.driver.driver_remote_connection import DriverRemoteConnection
+from gremlin_python.process.anonymous_traversal import traversal
+from gremlin_python.process.traversal import T
+
+connection = DriverRemoteConnection('ws://127.0.0.1:8182/gremlin', 'g')
+g = traversal().with_(connection)
+
+g.add_v('person').property(T.id, 1).property('name', 'ann').iterate()
+print(g.V().has_label('person').count().next())
+
+connection.close()
+```

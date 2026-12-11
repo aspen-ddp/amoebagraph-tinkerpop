@@ -40,7 +40,8 @@ authentication or TLS.
 - `element.id()` returns the decoded `Long`, `String` or `UUID`. The string `"1"` and the number `1` are different ids.
 - A stored `GraphId` that is not a long, string or UUID `TypedId` (an `IntId`, `FloatId` or `DoubleId`, or bytes written
   through AmoebaGraph's API directly) is exposed as a `RawId` wrapping its bytes, printed as `raw:` and the hex bytes.
-  Passing a `RawId` back as an id gives the same `GraphId`, so such vertices stay reachable.
+  Passing a `RawId` back as an id gives the same `GraphId`, so such vertices stay reachable, in-process only:
+  GraphBinary has no type for a `RawId`, so a served graph cannot carry one (see "Server", "Ids over the wire").
 - Without a supplied id, the provider generates a random UUID (`UuidId`), for vertices and edges alike.
 
 ## Property values
@@ -184,7 +185,9 @@ TinkerPop `CloseableIterator`: the walk starts on the first `hasNext`, its `fn` 
 future the consumer completes when it asks for the next one, so at most one element is held and no thread waits on the
 walk's side. The walk runs on the Aspen client's context; the consumer (an application or Gremlin Server worker thread)
 blocks on the handover. Closing the iterator, or dropping it (a cleaner closes it once unreachable), fails the walk's
-pending `fn`, which ends the walk. Walks are not isolated (AmoebaGraph's semantics), which TinkerPop does not require.
+pending `fn`, which ends the walk. An interrupt of the consumer waiting in `hasNext` closes the iterator too, and
+throws TinkerPop's `TraversalInterruptedException` with the interrupt flag kept (see "Server", "Evaluation timeout").
+Walks are not isolated (AmoebaGraph's semantics), which TinkerPop does not require.
 
 **Label walks.** `strategy.AmoebaGraphStepStrategy`, a provider optimization registered with TinkerPop's default
 strategies for `AmoebaTinkerGraph` (in its companion), replaces each graph step (`g.V()`, `g.E()`) with a
@@ -219,11 +222,72 @@ YAML file and no `graphs` entries. It starts the server, then puts the one graph
 - `evaluationTimeout` (default 10 minutes, Gremlin Server's is 30 seconds), the longest a request may run.
 - Serializers: GraphBinary (`GraphBinaryMessageSerializerV1`) only, which the Java driver uses by default.
 - Script engines: `gremlin-lang` only, in place of the default `gremlin-groovy`. It parses Gremlin as a language and
-  runs no arbitrary code; Groovy scripts are not evaluated.
+  runs no arbitrary code. Groovy scripts and lambdas are refused by the channelizer.
+  Naming only `gremlin-lang` does not keep Groovy out: Gremlin Server's script engine manager finds `gremlin-groovy`
+  on the class path (below) and evaluates with it a script of that language, a script of no language (Gremlin
+  Server's default is `gremlin-groovy`), and the lambdas of a traversal; each runs arbitrary code in the server. So
+  the server's channelizer is `server.GremlinLangOnlyChannelizer`, Gremlin Server's WebSocket channelizer with a
+  handler (`GremlinLangOnly`) before the op processors, which answers
+  `REQUEST_ERROR_INVALID_REQUEST_ARGUMENTS` (499) to an `eval` (a script, sessionless or in a session) whose language
+  is not `gremlin-lang`, and to a `bytecode` request (a traversal) holding a lambda. A driver's traversals without
+  lambdas, and `gremlin-lang` scripts, are evaluated; a `gremlin-lang` script names its traversal source with the
+  alias `g` (the Java driver's `RequestOptions.addAlias("g", "g")`) (`ServeSuite`).
 
 Gremlin Server's Groovy cannot be left out of the dependencies, though it is never configured: excluding
 `gremlin-groovy` fails at start (`ServerGremlinExecutor` holds a `groovy.engine.GremlinExecutor`), and excluding
 Groovy itself (`org.apache.groovy`) fails too (`GremlinExecutor` loads `GroovyScriptEngineImpl`).
+
+**The `serve` command.** `cmdline.Main` is the `amoebagraph-tinkerpop` program, on Aspen's `CommandLineProgram` as
+`amoebagraph` and `amoebafs` are. `serve <client-config-file> [options] <database-name>`, modelled on `amoebafs serve`:
+
+| Option | Default | |
+|---|---|---|
+| `--bootstrap-host <host[:port]>` | the cached hosts | Aspen's standard option |
+| `--network-cache-dir <dir>` | none | the Aspen network's cache across restarts; not shared by two processes |
+| `--host <address>` | `127.0.0.1` | |
+| `--port <port>` | `8182` | 1 to 65535 |
+| `--workers <count>` | `256` | Gremlin Server's `gremlinPool`, at least 1 |
+| `--evaluation-timeout <duration>` | `10m` | positive, such as `30s` |
+
+It makes an Aspen client registering `GraphDatabase.typeFactories`, loads the database (waiting at most 10 seconds;
+an absent one prints `Error: database '<name>' not found` and exits 1; it never creates one), starts `GremlinService`
+on `AmoebaTinkerGraph.open(db)`, prints `AmoebaGraph Gremlin Server listening on <host>:<port>, database <name>`, and
+blocks the main thread forever (crash-only: it is stopped by killing it). A `--host` that is not a loopback address
+(`0.0.0.0` included) adds `Warning: no authentication; anyone who can reach <host>:<port> can read and change the
+database`. A server that cannot start (a port in use) prints a one-line error and exits 1. `list <client-config-file>`
+lists the databases, as `amoebagraph list` does. `Main.startServing(client, name, options)` is everything of `serve`
+after the client is made, which the tests run against the in-memory Aspen. `sbt run` forks a JVM with the flags of
+"Operational requirements".
+
+**Transactions over the wire.** A sessionless request runs on one worker thread, and Gremlin Server commits the graph's
+transaction when it succeeds and rolls it back when it fails: one request, one AmoebaGraph transaction. A remote
+`g.tx()` is a session, whose requests all run on one thread, so the thread-local transaction spans them until its
+`commit()` or `rollback()`. A failing request (a property value the encoding refuses, a commit's `ReadConflict`) fails
+that request only: its transaction is rolled back and the server keeps serving.
+
+**Evaluation timeout.** Gremlin Server interrupts the worker of a request that runs past `--evaluation-timeout`, and
+answers the client with its timeout error (`SERVER_ERROR_TIMEOUT`, 598). A worker blocked on AmoebaGraph gives up at
+once: `Blocking.await` turns the `InterruptedException` into TinkerPop's `TraversalInterruptedException`, setting the
+thread's interrupt flag again, and a `WalkIterator` waiting in `hasNext` closes itself first, so its walk ends at its
+next element. The worker is then free for the next request. The futures waited on are not cancelled: a read finishes
+unread, and a commit runs on.
+
+**Commits of unknown outcome.** What a client sees when it cannot know whether its change committed:
+
+- AmoebaGraph gives up waiting on a commit after 2 minutes with `CommitOutcomeUnknown`, which `Blocking`'s 5 minute
+  wait lets through. The request (or the session's `commit()`) fails with a server error carrying AmoebaGraph's
+  message; the change may have committed.
+- An evaluation timeout shorter than the commit's wait interrupts it. The request fails with the timeout error, and
+  the commit runs on and may succeed. Embedded, an interrupted commit fails a `TransactionException` ("The wait for the
+  commit was interrupted; it may have committed") whose cause is the `TraversalInterruptedException`.
+
+Either way the client finds out by reading: there is no automatic rerun, and a rerun of a change that did commit may
+fail (an id already in use) or apply twice.
+
+**Ids over the wire.** GraphBinary carries `Long`, `Integer`, `String` and `UUID` ids, so every id type the design
+supports travels both ways; an `Integer` id finds the `Long` it is stored as (`g.V(1)`), and the string `"1"` does not.
+A `RawId` (an id this project did not encode) is not a GraphBinary type: such elements are reachable in-process only,
+through the embedded API.
 
 ## Conformance
 
@@ -315,5 +379,5 @@ an absent database fails `IllegalArgumentException("No AmoebaGraph database name
 Aspen client, registering `GraphDatabase.typeFactories`, and `close()` shuts that client and its network down.
 
 The test JVM runs with `--enable-native-access=ALL-UNNAMED` (zstd-jni and Netty load native code) and
-`--sun-misc-unsafe-memory-access=allow` (Scala's lazy vals), which silence the JDK's warnings at startup; the server
-program will want the same. The tests' JVM also opens `java.base` packages to Gryo (see Conformance).
+`--sun-misc-unsafe-memory-access=allow` (Scala's lazy vals), which silence the JDK's warnings at startup; so does the
+JVM `sbt run` forks for the program. The tests' JVM also opens `java.base` packages to Gryo (see Conformance).

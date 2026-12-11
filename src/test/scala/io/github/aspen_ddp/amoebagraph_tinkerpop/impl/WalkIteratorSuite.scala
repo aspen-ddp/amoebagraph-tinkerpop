@@ -1,5 +1,6 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop.impl
 
+import org.apache.tinkerpop.gremlin.process.traversal.util.TraversalInterruptedException
 import org.scalatest.concurrent.{Eventually, ThreadSignaler, TimeLimitedTests}
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
@@ -159,3 +160,50 @@ class WalkIteratorSuite extends AnyFunSuite with Matchers with TimeLimitedTests 
     val boom = new IllegalArgumentException("x")
     the[IllegalArgumentException] thrownBy Blocking.await(Future.failed[Int](boom)) shouldBe theSameInstanceAs(boom)
     Blocking.Timeout shouldBe 5.minutes
+
+  /** Runs `body` on a thread of its own, interrupts it once it is waiting, and yields what it threw and whether its
+    * interrupt flag was still set
+    */
+  private def interruptWhileWaiting(body: => Unit): (Throwable | Null, Boolean) =
+    var thrown: Throwable | Null = null
+    var flagged = false
+    val t = new Thread(() =>
+      try body
+      catch case e: Throwable => thrown = e
+      flagged = Thread.currentThread.isInterrupted)
+    t.start()
+    eventually(timeout(Span(10, Seconds)), interval(Span(10, Millis))):
+      t.getState shouldBe Thread.State.TIMED_WAITING
+    t.interrupt()
+    t.join(10000)
+    t.isAlive shouldBe false
+    (thrown, flagged)
+
+  test("an interrupt while blocked in hasNext ends the walk and throws TraversalInterruptedException"):
+    val gate = Promise[Unit]()
+    val handed = new AtomicInteger(0)
+    val walked = Promise[Unit]()
+    // Hands over 0, then waits on the gate (as on Aspen I/O) before handing over 1
+    def walk(fn: Int => Future[Unit]): Future[Unit] =
+      val f = Future.unit.flatMap(_ => fn(0)).flatMap(_ => gate.future).flatMap: _ =>
+        handed.incrementAndGet()
+        fn(1)
+      walked.completeWith(f)
+      f
+    val it = WalkIterator[Int](walk)
+    it.next() shouldBe 0
+    val (thrown, flagged) = interruptWhileWaiting(it.hasNext)
+    thrown shouldBe a[TraversalInterruptedException]
+    flagged shouldBe true
+    it.hasNext shouldBe false
+    // The walk, let continue, finds its iterator closed: its fn fails and the walk ends without handing 1 over
+    gate.success(())
+    Await.ready(walked.future, 10.seconds)
+    walked.future.value.get.isFailure shouldBe true
+    handed.get shouldBe 1
+    it.hasNext shouldBe false
+
+  test("an interrupt while blocked in Blocking.await throws TraversalInterruptedException, keeping the flag"):
+    val (thrown, flagged) = interruptWhileWaiting(Blocking.await(Promise[Int]().future))
+    thrown shouldBe a[TraversalInterruptedException]
+    flagged shouldBe true

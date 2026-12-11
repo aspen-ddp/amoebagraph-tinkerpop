@@ -7,7 +7,7 @@ import org.apache.tinkerpop.gremlin.util.ser.GraphBinaryMessageSerializerV1
 import java.util as ju
 import scala.concurrent.duration.*
 
-/** Gremlin Server configured in code: no YAML, no graphs file, no Groovy */
+/** Gremlin Server configured in code: no YAML, no graphs file, and nothing evaluated by Groovy (`GremlinLangOnly`) */
 object GremlinService:
 
   /** @param host the address to listen on. The loopback default is the only protection: there is no authentication
@@ -41,7 +41,9 @@ object GremlinService:
     s.graphs = new ju.HashMap()
     // Replaces the default gremlin-groovy entry. gremlin-lang parses Gremlin strings without running arbitrary code
     s.scriptEngines = new ju.HashMap()
-    s.scriptEngines.put("gremlin-lang", new Settings.ScriptEngineSettings())
+    s.scriptEngines.put(GremlinLangOnly.Language, new Settings.ScriptEngineSettings())
+    // gremlin-groovy is still found on the class path: the channelizer refuses what would reach it
+    s.channelizer = classOf[GremlinLangOnlyChannelizer].getName
     val graphBinary = new Settings.SerializerSettings()
     graphBinary.className = classOf[GraphBinaryMessageSerializerV1].getName
     graphBinary.config = new ju.HashMap()

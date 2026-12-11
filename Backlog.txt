@@ -27,3 +27,13 @@ Using AmoebaGraph's property indexes
     a constraint violation the application can recognise.
   - Report index use in profile() / explain() so an application can see whether a lookup scanned.
   - Test with TinkerPop's process test suite run both with and without indexes declared: results must not change.
+
+Server authentication and TLS
+  server.GremlinService, cmdline.Main (serve)
+  The server has no authentication and no TLS: listening on loopback (the default) is the only protection, and
+  serve --host <other address> lets anyone who can reach the port read and change the database (serve prints a
+  warning). Notes:
+  - Gremlin Server's own SimpleAuthenticator / Krb5Authenticator and its SSL settings are configured in code by
+    GremlinService.settings; options on serve would choose them (a credentials file, a key and certificate).
+  - Its authorization handler logs the authenticated user's name on a refusal, so it needs authentication on.
+  - GremlinLangOnlyChannelizer must stay the channelizer (it extends WebSocketChannelizer, which handles both).

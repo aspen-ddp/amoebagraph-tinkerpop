@@ -1,5 +1,6 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop.impl
 
+import org.apache.tinkerpop.gremlin.process.traversal.util.TraversalInterruptedException
 import org.apache.tinkerpop.gremlin.structure.util.CloseableIterator
 
 import java.lang.ref.{Cleaner, Reference}
@@ -50,8 +51,9 @@ object WalkIterator:
     * The walk's `fn(a)` puts `a` in the slot with a fresh promise and returns that promise's future, so the walk waits
     * there and no thread is held. `next` takes the element and keeps its promise; the consumer's following `hasNext`
     * completes it, letting the walk continue, and waits (with `Blocking`'s timeout) for the slot to fill or the walk to
-    * end. `close` fails the pending promise with `WalkClosed`, run by the consumer or, for an iterator dropped without
-    * `close`, by the cleaner (see `Facade`). It must therefore not reference the `Facade`.
+    * end. `close` fails the pending promise with `WalkClosed`, run by the consumer, by an interrupt of the consumer's wait
+    * (which `hasNext` throws as TinkerPop's `TraversalInterruptedException`, the interrupt flag kept) or, for an
+    * iterator dropped without `close`, by the cleaner (see `Facade`). It must therefore not reference the `Facade`.
     *
     * The lock is held only to read and change the fields below, never while waiting, so the walk's `fn` never blocks
     * on the consumer. Promises are completed outside it.
@@ -126,7 +128,12 @@ object WalkIterator:
             start()
           if release != null then
             release.nn.trySuccess(())
-          Blocking.await(waitOn.nn)
+          // An interrupt (Gremlin Server's evaluation timeout) gives the walk up: closed, its next fn fails
+          try Blocking.await(waitOn.nn)
+          catch
+            case e: TraversalInterruptedException =>
+              close()
+              throw e
       result.get
 
     def next(): A =

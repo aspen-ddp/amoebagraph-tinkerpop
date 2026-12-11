@@ -53,6 +53,12 @@ lazy val root = (project in file(".")).
       "netty-transport-sctp", "netty-transport-udt",
     ).map("io.netty" % _ % nettyVersion),
 
+    // The program (sbt 'run serve ...') runs in a JVM of its own: it ends with System.exit, and serve never returns
+    Compile / run / fork := true,
+    Compile / run / javaOptions ++= Seq("--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow"),
+    Compile / run / outputStrategy := Some(StdoutOutput),
+    Compile / run / connectInput := true,
+
     // TinkerPop's suites and Netty prefer a clean JVM
     Test / fork := true,
     // The JDK's warnings at startup: native access (zstd-jni, Netty) and sun.misc.Unsafe (Scala's lazy vals)
