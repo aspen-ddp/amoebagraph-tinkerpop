@@ -50,6 +50,9 @@ Server: what authentication and TLS left open
     nothing limits how many a client opens. Limit their number, or their idle time (sessionLifetimeTimeout).
   - A renewed certificate takes effect on restart (certbot's --deploy-hook restarting serve). Reloading it without a
     restart: watch the files and swap the SslContext for new connections.
+  - Logins are not rate limited. Each attempt costs ~95 ms of hashing on one of the 4 auth threads every server of
+    the JVM shares, with no limit per address, so one remote client can slow everyone's logins and guess about 40
+    passwords a second. A rate limit per address, or closing a connection after N failed logins, would bound both.
 
 Threaded transactions
   AmoebaTransaction, AmoebaFeatures (supportsThreadedTransactions)

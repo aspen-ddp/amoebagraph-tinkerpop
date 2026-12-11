@@ -7,7 +7,7 @@ import org.apache.tinkerpop.gremlin.util.ser.GraphBinaryMessageSerializerV1
 import java.util as ju
 import scala.concurrent.duration.*
 
-/** What secures a server: its TLS, and the users logins are checked against */
+/** What secures a server: its TLS, and the users that logins are checked against */
 final case class Security(tls: LoadedTls, users: UserRefresh)
 
 /** Gremlin Server configured in code: no YAML, no graphs file, and nothing evaluated by Groovy (`GremlinLangOnly`) */
@@ -19,7 +19,7 @@ object GremlinService:
     * @param evaluationTimeout the longest a request may run
     * @param tls where the server's certificate comes from. `start` does not read it: its `Security` carries the TLS
     *   loaded from it
-    * @param userRefresh how often the users logins are checked against are read again
+    * @param userRefresh how often the users that logins are checked against are read again
     */
   final case class Options(host: String = "127.0.0.1", port: Int = 8182, workers: Int = 256,
                            evaluationTimeout: FiniteDuration = 10.minutes, tls: TlsSetting = TlsSetting.Off,
@@ -32,7 +32,9 @@ object GremlinService:
   val TraversalSourceName = "g"
 
   /** Starts Gremlin Server serving `graph` as "graph", with traversal source "g". Blocks until it listens. With
-    * `security`, connections are TLS only and every client logs in as one of `security.users`
+    * `security`, connections are TLS only and every client logs in as one of `security.users`. With `security = None`
+    * it starts an open server on whatever host `options` gives: the rule that an open server listens on loopback only
+    * is enforced by `serve` (`Main`), not here
     */
   def start(graph: Graph, options: Options, security: Option[Security] = None): GremlinServer =
     val server = new GremlinServer(settings(options, security))

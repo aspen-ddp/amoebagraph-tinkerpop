@@ -239,7 +239,7 @@ code: no YAML file and no `graphs` entries. It starts the server, then puts the 
 - `host` (default `127.0.0.1`) and `port` (default `8182`, Gremlin Server's). Open (no `security`), there is no
   authentication or TLS: listening on loopback keeps out other hosts only, and every user and process of the host can
   connect. `serve` allows open only on loopback (below). Web pages are kept out by the `Origin` check below.
-- TLS and authentication, with a `server.Security` (below): the TLS context and the users logins are checked
+- TLS and authentication, with a `server.Security` (below): the TLS context and the users that logins are checked
   against.
 - `Origin` check. Gremlin Server checks no WebSocket `Origin`, so any web page in a browser that reaches the server (a
   local one, for loopback) could open `ws://127.0.0.1:8182/gremlin` and read, change or delete the whole database, and
@@ -340,9 +340,16 @@ database's root (`GraphDatabase.putUser`, `removeUser`, `users`; the `amoebagrap
   the loop, so `GremlinLangOnlyChannelizer` re-adds the handler at its place in each channel's pipeline on
   `AuthExecutors`, a `DefaultEventExecutorGroup` of 4 daemon threads named `amoebagraph-auth`, shared by every server
   of the JVM: at most 4 logins hash at once, about 40 a second. The handler is `@Sharable`, its state in channel
-  attributes. One consequence: requests a client sends while its login is in progress are handed on from the auth
-  thread, so an in-session request reaching the event loop in that gap could overtake them (sessionless requests have
-  no order anyway).
+  attributes. Every inbound message of a channel reaches it on one auth thread, in order, so requests deferred during
+  a login keep their order among themselves. One consequence of the move: when a login succeeds, the handler, on the
+  auth thread, removes itself from the pipeline and then hands the login's first request and the deferred ones to the
+  next handler, which runs on the event loop, as tasks queued there. A request the event loop decodes after the
+  removal and before it runs those tasks goes straight to the next handler, ahead of them (one that reached the
+  handler before the removal is passed on behind them, from the same auth thread). Only a client that sends a request
+  after its login response, before the login is answered, can see this; in a session, which runs its requests in
+  the order they arrive, that request could run before the earlier ones. Sessionless requests have no order anyway.
+  In Gremlin Server's own pipeline the handler runs on the event loop, and the removal and the hand-on happen in one
+  step, with no such gap.
 - The users (`server.UserRefresh`). The authenticator never reads Aspen: it checks against `UserRefresh.current`, an
   immutable `UserSnapshot` hashed and compared in memory. The first snapshot is the one `serve` reads before
   listening; it is then reloaded every 10 seconds (`GremlinService.Options.userRefresh`) on a daemon thread of its
