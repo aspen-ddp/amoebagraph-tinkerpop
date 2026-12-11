@@ -217,7 +217,9 @@ the step's ids), modelled on TinkerGraph's `TinkerGraphStepStrategy` and `Tinker
 - else the full walk (`foreachVertex`, `foreachEdge`).
 
 Every folded container still filters what the iterator yields, so the results are those of the traversal without the
-strategy; only the walk changes. Other predicates on the label (`neq`, `without`, text predicates) and property `has`
+strategy; only the walk changes. The label walks are the transaction's, as the full walks are: inside an open
+transaction they include its uncommitted adds and leave out its uncommitted removes (`LabelWalkSuite`, against the
+same traversal `withoutStrategies(AmoebaGraphStepStrategy)`). Other predicates on the label (`neq`, `without`, text predicates) and property `has`
 steps walk every element and filter: there are no property indexes. Unlike TinkerGraph's step, which copies its
 matches into a list, the iterator is lazy over the walk: a traversal that stops early (`limit()`) ends the walk when
 the traversal closes its steps, and the step closes its previous iterator when it supplies another or is reset. A

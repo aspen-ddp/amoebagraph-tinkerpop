@@ -103,6 +103,39 @@ class LabelWalkSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll wi
     ids(g.E().hasLabel("x", "y")).size shouldBe 25
     ids(g.E().hasLabel("x").has(T.id, P.within("x1", "y1", "x2"))) shouldBe Set("x1", "x2")
 
+  test("label walks in an open transaction see its uncommitted adds and removes"):
+    /** Each label walk as the same traversal without the strategy, which walks every element */
+    def same(expected: Map[String, Boolean]): Unit =
+      for label <- List("a", "b") do
+        withClue(s"V $label: "):
+          ids(g.V().hasLabel(label)) shouldBe ids(without.V().hasLabel(label))
+      for label <- List("x", "y", "z") do
+        withClue(s"E $label: "):
+          ids(g.E().hasLabel(label)) shouldBe ids(without.E().hasLabel(label))
+      val seen = ids(g.V().hasLabel("a")) ++ ids(g.E().hasLabel("x", "y", "z"))
+      for (id, present) <- expected do
+        withClue(s"$id: "):
+          seen.contains(id) shouldBe present
+    try
+      val added = graph.addVertex(T.id, "a-new", T.label, "a")
+      val b0 = graph.vertices("b0").next()
+      added.addEdge("z", b0, T.id, "z-new")
+      b0.addEdge("y", added, T.id, "y-new")
+      same(Map("a-new" -> true, "z-new" -> true, "y-new" -> true))
+      // A vertex removed takes its edges (x1 and y1); an edge removed alone
+      graph.vertices("a1").next().remove()
+      graph.edges("y2").next().remove()
+      graph.edges("x3").next().remove()
+      same(Map("a1" -> false, "x1" -> false, "y1" -> false, "y2" -> false, "x3" -> false, "a2" -> true,
+        "x2" -> true, "a-new" -> true))
+      // Removed after being added in the same transaction
+      added.remove()
+      same(Map("a-new" -> false, "z-new" -> false, "y-new" -> false))
+    finally graph.tx().rollback()
+    // Rolled back: the committed graph again
+    ids(g.V().hasLabel("a")) shouldBe (0 until 20).map(i => s"a$i").toSet
+    ids(g.E().hasLabel("y")) shouldBe (0 until 5).map(i => s"y$i").toSet
+
   test("a traversal cloned after it started owns its walk, the original keeps its own"):
     def check(make: () => Traversal[?, ? <: org.apache.tinkerpop.gremlin.structure.Element], expected: Set[AnyRef]) =
       val original = make()
