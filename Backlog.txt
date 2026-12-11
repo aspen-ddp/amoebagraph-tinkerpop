@@ -48,9 +48,10 @@ Server authentication and TLS
     Gremlin Server's authentication handler and its SSL settings, so neither needs another channelizer. Moving to
     the HTTP or unified channelizer would need the GremlinLangOnly guard added there.
   - Loopback does not keep out other users and processes of the host: authentication is what would. Web pages are
-    kept out by OriginCheck (the WebSocket Origin must be the server's own), which also refuses a Java driver
-    connecting through another name for the machine or a forwarded port: an option to name more allowed origins
-    (serve --allow-origin) would admit those.
+    kept out by OriginCheck (the WebSocket Origin must be the server's own), which also refuses a Java driver whose
+    Origin names the machine otherwise: through a DNS alias, through a PTR name other than the machine's own (the
+    driver reverse-resolves an address it is given), or through a forwarded port (Docker's -p 9000:8182), which has no
+    workaround. An option naming more allowed origins (serve --allow-origin) is the escape hatch for these cases.
   - serve's --host default stays 127.0.0.1 until then.
   - A client can override the evaluation timeout per request (Gremlin Server's evaluationTimeout request argument;
     0 means none), so --evaluation-timeout bounds only clients that do not: a request can hold a worker for ever.

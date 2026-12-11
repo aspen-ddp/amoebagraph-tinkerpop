@@ -5,6 +5,7 @@ import io.netty.channel.socket.SocketChannel
 import org.apache.tinkerpop.gremlin.process.traversal.Bytecode
 import org.apache.tinkerpop.gremlin.process.traversal.util.BytecodeHelper
 import org.apache.tinkerpop.gremlin.server.channel.WebSocketChannelizer
+import org.apache.tinkerpop.gremlin.server.util.ServerGremlinExecutor
 import org.apache.tinkerpop.gremlin.util.Tokens
 import org.apache.tinkerpop.gremlin.util.message.{RequestMessage, ResponseMessage, ResponseStatusCode}
 
@@ -55,8 +56,13 @@ object GremlinLangOnly:
   * before the op processors. Gremlin Server makes it by its class name (`Settings.channelizer`)
   */
 class GremlinLangOnlyChannelizer extends WebSocketChannelizer:
-  // The server's own hosts, found once: settings is set by init, before the first channel
-  private lazy val ownHosts = OriginCheck.ownHosts(settings.host)
+  // The server's own hosts, found by init on the thread starting the server: finding them may wait on DNS (the
+  // machine's canonical name), which must not stall an event loop at the first connection
+  @volatile private var ownHosts: Set[String] = Set()
+
+  override def init(executor: ServerGremlinExecutor): Unit =
+    super.init(executor)
+    ownHosts = OriginCheck.ownHosts(settings.host)
 
   override def initChannel(ch: SocketChannel): Unit =
     super.initChannel(ch)

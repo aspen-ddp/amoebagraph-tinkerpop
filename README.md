@@ -122,9 +122,11 @@ anyone who can reach the port can, and `serve` prints a warning saying so. Web p
 WebSocket handshake whose `Origin` header is not the server's own, which every browser sends. Clients that send no
 `Origin` (gremlinpython) or their own connection's (the Java driver: `http://<host it connected to>:<port>`) pass when
 that host is `localhost`, a loopback or interface address of the server's machine, the `--host` name, or the machine's
-own name. A Java driver connecting through another name for the machine, or through a forwarded port (Docker's
-`-p 9000:8182`), is refused: connect by address, or to the server's own port. Requests cannot reach the server's files
-or run code: `io()` is refused, and so are Groovy scripts and lambdas.
+own name. The Java driver sends a name even when given an address (it reverse-resolves the address), so from another
+machine it passes only when that address's DNS name is the server machine's own name, or the address has none. A Java
+driver using another name for the machine (a DNS alias) is refused, and so is one reaching the server through a
+forwarded port (Docker's `-p 9000:8182`), with no workaround yet (`Backlog.txt`: `serve --allow-origin`). Requests
+cannot reach the server's files or run code: `io()` is refused, and so are Groovy scripts and lambdas.
 
 ### Java
 

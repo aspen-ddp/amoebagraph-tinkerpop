@@ -251,12 +251,20 @@ YAML file and no `graphs` entries. It starts the server, then puts the one graph
   scheme is `http`, `https`, `ws` or `wss`, it has no user, path (other than `/`), query or fragment, its port (given,
   or the scheme's default) is the server's port, and its host is `localhost`, an IPv4 loopback address (127.0.0.0/8),
   `::1`, the `--host` value (unless a wildcard, `0.0.0.0` or `::`), an address of one of the machine's network
-  interfaces, or the machine's name as `InetAddress.getLocalHost` gives it, plain and canonical (found once, when the
-  first connection arrives). Addresses compare in their standard form, names case-insensitively and as written: never
-  resolved, since resolving is what DNS rebinding exploits. A page with such an origin would have to be served by this
-  server, which serves none. The rule is the same whatever `--host` is. Refused: a Java driver connecting through some
-  other name of the machine (a DNS alias, or a reverse-resolved name other than the machine's own), or through a
-  forwarded port (the port in its `Origin` is not the server's); there is no option to add origins yet (`Backlog.txt`).
+  interfaces, or the machine's name as `InetAddress.getLocalHost` gives it, plain and canonical (found once, as the
+  server starts: by the channelizer's `init`, on the starting thread, so a slow reverse lookup never stalls an event
+  loop). An address of any interface is own even when the server listens on loopback only, so
+  `http://<LAN address>:8182` passes: not an exposure, since a page with that origin needs a process listening on that
+  address and port, which could connect to the server directly anyway. Addresses compare in their standard form, names
+  case-insensitively and as written: never resolved, since resolving is what DNS rebinding exploits. Otherwise a page
+  with such an origin would have to be served by this server, which serves none. The rule is the same whatever
+  `--host` is. Refused: a Java driver whose `Origin` names the machine otherwise. It connects by name even when given an
+  address: `Cluster.addContactPoint` makes it an `InetAddress` and `Host.makeUriFromAddress` takes
+  `InetSocketAddress.getHostName`, which reverse-resolves it, so the `Origin` carries the address's PTR name. That
+  passes only when the PTR name is the machine's own (canonical) name or there is no PTR record (the address itself is
+  then sent); a DNS alias or another PTR name is refused. Through a forwarded port (Docker's `-p 9000:8182`) the
+  `Origin`'s port is not the server's, and there is no workaround. The escape hatch for these cases would be an option
+  naming more allowed origins (`serve --allow-origin`, `Backlog.txt`).
   `GremlinServiceSuite`: raw handshakes with a foreign, rebinding, `null`, other-port or malformed `Origin` (403), with
   none or the server's own (101), and the Java driver end to end.
 - `gremlinPool`, the worker pool (default 256). Every request blocks its worker on Aspen I/O, so the pool is sized as
