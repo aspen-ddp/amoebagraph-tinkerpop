@@ -19,18 +19,18 @@ object ValueCodec:
   val FormatVersion: Byte = 1
 
   private val TagBoolean: Byte = 1
-  private val TagByte: Byte = 2
-  private val TagShort: Byte = 3
-  private val TagInt: Byte = 4
-  private val TagLong: Byte = 5
-  private val TagFloat: Byte = 6
-  private val TagDouble: Byte = 7
-  private val TagBigInteger: Byte = 8
-  private val TagBigDecimal: Byte = 9
-  private val TagString: Byte = 10
+  private[amoebagraph_tinkerpop] val TagByte: Byte = 2
+  private[amoebagraph_tinkerpop] val TagShort: Byte = 3
+  private[amoebagraph_tinkerpop] val TagInt: Byte = 4
+  private[amoebagraph_tinkerpop] val TagLong: Byte = 5
+  private[amoebagraph_tinkerpop] val TagFloat: Byte = 6
+  private[amoebagraph_tinkerpop] val TagDouble: Byte = 7
+  private[amoebagraph_tinkerpop] val TagBigInteger: Byte = 8
+  private[amoebagraph_tinkerpop] val TagBigDecimal: Byte = 9
+  private[amoebagraph_tinkerpop] val TagString: Byte = 10
   private val TagUuid: Byte = 11
-  private val TagDate: Byte = 12
-  private val TagOffsetDateTime: Byte = 13
+  private[amoebagraph_tinkerpop] val TagDate: Byte = 12
+  private[amoebagraph_tinkerpop] val TagOffsetDateTime: Byte = 13
   private val TagBytes: Byte = 14
   private val TagList: Byte = 20
   private val TagSet: Byte = 21
@@ -125,8 +125,7 @@ object ValueCodec:
           .putLong(v.getLeastSignificantBits ^ Long.MinValue).array())
       case v: Date         => tagged(TagDate, longPayload(v.getTime))
       case v: OffsetDateTime =>
-        tagged(TagOffsetDateTime, bb(16).putLong(v.toEpochSecond ^ Long.MinValue).putInt(v.getNano)
-          .putInt(v.getOffset.getTotalSeconds ^ Int.MinValue).array())
+        tagged(TagOffsetDateTime, offsetDateTimePayload(v.toEpochSecond, v.getNano, v.getOffset.getTotalSeconds))
       case v: Array[Byte]  => tagged(TagBytes, v.clone())
       case v: java.util.List[?]  => encodeSeq(TagList, v.asScala.toList.map(nested))
       case v: java.util.Set[?]   => encodeSeq(TagSet, canonicalSet(v.asScala.toList.map(nested)))
@@ -135,6 +134,17 @@ object ValueCodec:
       case v: scala.collection.Set[?] => encodeSeq(TagSet, canonicalSet(v.toList.map(nested)))
       case v: scala.collection.Map[?, ?] => encodeMap(v.toList)
       case _               => unsupported(value)
+
+  private def offsetDateTimePayload(epochSecond: Long, nano: Int, offsetSeconds: Int): Array[Byte] =
+    bb(16).putLong(epochSecond ^ Long.MinValue).putInt(nano).putInt(offsetSeconds ^ Int.MinValue).array()
+
+  /** The encoding of an OffsetDateTime of this instant and offset, also where no OffsetDateTime can hold them (an
+    * instant at the edge of its range with an extreme offset)
+    */
+  private[amoebagraph_tinkerpop] def encodeOffsetDateTime(epochSecond: Long, nano: Int,
+      offsetSeconds: Int): ByteString =
+    val body = tagged(TagOffsetDateTime, offsetDateTimePayload(epochSecond, nano, offsetSeconds))
+    ByteString.copyFrom(Array(FormatVersion) ++ body)
 
   private def encodeBigDecimal(v: JBigDecimal): Array[Byte] =
     val s = if v.signum() == 0 then JBigDecimal.ZERO else v.stripTrailingZeros()
