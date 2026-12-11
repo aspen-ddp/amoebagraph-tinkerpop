@@ -38,6 +38,9 @@ class AmoebaGraphProvider extends AbstractGraphProvider:
     Set[Class[?]](classOf[AmoebaTinkerGraph], classOf[AmoebaVertex], classOf[AmoebaEdge],
       classOf[AmoebaVertexProperty[?]], classOf[AmoebaProperty[?]]).asJava
 
+  /** Reads one of TinkerPop's toy graphs into `graph`, as `loadGraphData` does for a test's `@LoadGraphWith` */
+  def load(graph: Graph, data: LoadGraphWith.GraphData): Unit = readIntoGraph(graph, data.location())
+
   /** The suites' ids are numbers or numeric strings: as `Long`, as TinkerGraph's `LONG` id manager converts them */
   override def convertId(id: AnyRef, c: Class[? <: Element]): AnyRef = id match
     case n: java.lang.Number => java.lang.Long.valueOf(n.longValue)

@@ -35,6 +35,9 @@ lazy val root = (project in file(".")).
       "org.scalatest"        %% "scalatest"           % "3.2.18" % "test",
       // TinkerPop's provider suites are JUnit 4 runners
       "com.github.sbt"       %  "junit-interface"     % "0.13.3" % "test",
+      // The process feature tests are Cucumber (JUnit 4, cucumber-junit, which gremlin-test brings) with
+      // cucumber-guice, whose Guice gremlin-test leaves to the provider (TinkerPop's guice.version)
+      "com.google.inject"    %  "guice"               % "4.2.3" % "test",
     ),
 
     // One Netty: every module Gremlin Server's netty-all pulls in, at Aspen's version. Left alone, 4.1's netty-codec

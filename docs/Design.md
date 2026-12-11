@@ -259,6 +259,35 @@ and `"1"` and `1` are different ids.
 | `io.IoVertexTest`, `[graphson-v1]` and `[graphson-v2]` | `shouldReadWriteVertexNoEdges`, `shouldReadWriteDetachedVertexNoEdges`, `shouldReadWriteDetachedVertexAsReferenceNoEdges`, `shouldReadWriteVertexWith{OUT,IN,BOTH}Edges` | the same |
 | `io.IoGraphTest`, `[gryo-v3]` (both Gryo versions) | `shouldReadWrite{Modern,Classic}`, `shouldReadWrite{Modern,Classic}ToFileWithHelpers`, `shouldMigrate{Modern,Classic}Graph` | needs design decision: integral ids are stored as Long, so the toy graphs' Integer ids read back as Long |
 
+**Process feature tests.** TinkerPop's Gherkin feature files (`gremlin-test` 3.8.2's
+`org/apache/tinkerpop/gremlin/test/features`) run against the provider as `conformance.AmoebaFeatureTest`, modelled on
+TinkerGraph's `TinkerGraphFeatureTest`: Cucumber's JUnit 4 runner (`cucumber-junit`, which `gremlin-test` brings; run
+through `junit-interface`), with TinkerPop's step definitions (`org.apache.tinkerpop.gremlin.features`) and its Guice
+object factory (`AbstractGuiceFactory`, registered for Cucumber in
+`src/test/resources/META-INF/services/io.cucumber.core.backend.ObjectFactory`). Guice is the one dependency added
+(`guice` 4.2.3, TinkerPop's version; `gremlin-test` leaves it to the provider).
+
+`conformance.AmoebaWorld` (TinkerGraph's `TinkerWorld`) gives the scenarios their graphs: each toy graph (modern,
+classic, crew, grateful, sink) is a database of `BlockingAspen.shared`, loaded once per JVM through
+`AmoebaGraphProvider.load` and only read by the scenarios; the empty graph is a new database per scenario. It writes
+an id into a script as the grammar reads it back: a `Long` as `1L`, a `String` quoted, a `UUID` as `UUID("…")`.
+`g.io("data/…")` files are `gremlin-test`'s resources (Gryo and GraphSON as their v3 files), copied under
+`target` as the provider's loader copies its files. After each scenario it rolls back the thread's
+transactions. No value type was added for them: the `java.time` scenarios need only `OffsetDateTime`.
+
+Tags left out, as features declared off or not TinkerPop's: `@GraphComputerOnly`, `@MultiProperties`,
+`@MetaProperties`, `@AllowNullPropertyValues`, `@UserSuppliedVertexPropertyIds`, `@RemoteOnly`, and
+`@TinkerServiceRegistry` (TinkerGraph's own `call()` services). Scenarios skipped, in `AmoebaWorld.Skipped`:
+
+| Scenario | Reason |
+|---|---|
+| `g_addV_propertyXid_1X` (AddVertex) | needs design decision: looks the vertex of id 1 up by the string `"1"` (an id keeps its type) |
+| `g_V_playlist_paths` (Paths, `@InsertionOrderingRequired`) | assumes TinkerGraph's insertion order of edges: the seeded shuffle then picks another path |
+| `g_VX1_2_3X_repeatXboth_barrierX_emit_timesX2X_path` (Repeat, `@InsertionOrderingRequired`) | assumes TinkerGraph's insertion order of edges (an ordered result) |
+
+The other `@InsertionOrderingRequired` scenarios pass. TinkerPop's step definitions skip a few scenarios of their own
+(Gherkin cannot express them). One run of the feature tests takes about 5 minutes.
+
 ## Operational requirements
 
 **Mixin forwarders.** The build compiles with `-Xmixin-force-forwarders:false`, and must keep it. By default Scala 3

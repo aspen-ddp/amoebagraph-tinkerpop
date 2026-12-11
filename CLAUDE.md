@@ -40,9 +40,12 @@ Package root: `src/main/scala/io/github/aspen_ddp/amoebagraph_tinkerpop/`
 
 Tests, in `src/test/scala/io/github/aspen_ddp/amoebagraph_tinkerpop/`: `BlockingAspen` (a real-threaded in-memory
 Aspen that application threads may block on; `BlockingAspen.shared` for the conformance suites), `BoundarySuite`, a
-suite per part, and `conformance/` (`AmoebaGraphProvider` and `AmoebaTestGraphs`, `FeatureSuite`), with the structure suite,
-`AmoebaStructureStandardTest`, in `src/test/java/.../conformance/` (a JUnit 4 runner is simplest declared in Java).
+suite per part, and `conformance/` (`AmoebaGraphProvider` and `AmoebaTestGraphs`, `AmoebaWorld`), with the structure
+suite, `AmoebaStructureStandardTest`, and the process feature tests, `AmoebaFeatureTest` (Cucumber), in
+`src/test/java/.../conformance/` (a JUnit 4 runner is simplest declared in Java).
 One TinkerPop test class alone: `GREMLIN_TESTS=<its full name> sbt 'testOnly *AmoebaStructureStandardTest'`.
+Some feature scenarios alone, by a regular expression on their names:
+`sbt 'set Test/javaOptions += "-Dcucumber.filter.name=<regex>"' 'testOnly *AmoebaFeatureTest'`.
 
 ## Building and Testing
 - `sbt test`, or `sbt 'testOnly *TestName -- -z "test substring"'` for one ScalaTest test
@@ -59,7 +62,8 @@ One TinkerPop test class alone: `GREMLIN_TESTS=<its full name> sbt 'testOnly *Am
 - Never block on a thread of the Aspen client's own execution context (`client.clientContext`): it deadlocks
 - This project's main code never creates databases: `open` and `serve` load one, and fail if it is absent
 - Unsupported TinkerPop features are declared unsupported in `Graph.Features`, never faked. Each conformance opt-out
-  (`@OptOut`) carries its test name and a one-line reason and is listed in `docs/Design.md`, section "Conformance"
+  (`@OptOut`, or a feature scenario skipped in `AmoebaWorld`) carries its test name and a one-line reason and is listed
+  in `docs/Design.md`, section "Conformance"
 - `serve` defaults: `--host 127.0.0.1`, `--port 8182`, `--workers 256`, `--evaluation-timeout 10m`
 - Aspen's invariants apply to any direct Aspen use: every transaction updates each object at most once, contains a pin,
   and stores the pointer of every object it allocates
