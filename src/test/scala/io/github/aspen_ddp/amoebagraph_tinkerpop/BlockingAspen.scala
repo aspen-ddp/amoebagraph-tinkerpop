@@ -57,6 +57,10 @@ final class BlockingAspen:
     Await.result(net.waitForTransactionsToComplete(), 60.seconds)
     (name, db)
 
+  /** While `drop`, every transaction message is dropped: a commit stalls, retransmitting, until it is lifted */
+  def dropTransactionMessages(drop: Boolean): Unit =
+    net.dropTxMessage = _ => drop
+
   /** Stops the pump, the host's threads and the client. Crash-only: whatever is in flight is dropped. The client's
     * pool is left to idle out
     */

@@ -12,6 +12,7 @@ import org.apache.tinkerpop.gremlin.server.GremlinServer
 import scopt.OptionDef
 
 import java.net.InetAddress
+import java.util.concurrent.TimeoutException
 import scala.concurrent.Await
 import scala.concurrent.duration.*
 import scala.util.control.NonFatal
@@ -85,11 +86,18 @@ object Main extends CommandLineProgram[TinkerpopArgs]("amoebagraph-tinkerpop"):
         0 // unreachable
 
   /** Loads the database `name` (never creates it: a mistyped name fails rather than serving an empty new database)
-    * and starts Gremlin Server on it, printing the `announcement`. On failure, prints a one-line error and yields the
-    * exit code
+    * and starts Gremlin Server on it, printing the `announcement`. On failure (the database absent, or not loaded within
+    * `loadTimeout`, the server not started), prints a one-line error and yields the exit code
     */
-  def startServing(client: AspenClient, name: String, options: GremlinService.Options): Either[Int, GremlinServer] =
-    Await.ready(GraphDatabase.load(client, name), LoadTimeout).value.get match
+  def startServing(client: AspenClient, name: String, options: GremlinService.Options,
+                   loadTimeout: FiniteDuration = LoadTimeout): Either[Int, GremlinServer] =
+    val loaded =
+      try Await.ready(GraphDatabase.load(client, name), loadTimeout).value.get
+      catch case _: TimeoutException => Failure(new TimeoutException())
+    loaded match
+      case Failure(_: TimeoutException) =>
+        println(s"Error: database '$name' did not load within $loadTimeout")
+        Left(1)
       case Failure(_: NoSuchDatabase) =>
         println(s"Error: database '$name' not found")
         Left(1)

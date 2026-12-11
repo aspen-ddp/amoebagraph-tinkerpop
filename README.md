@@ -90,9 +90,11 @@ lambdas) and `gremlin-lang` scripts (with the alias `g`); Groovy scripts and lam
 request commits when it succeeds; `g.tx()` (a session) spans requests until its `commit()` or `rollback()`. It is
 stopped by killing it.
 
-**There is no authentication or TLS.** Listening on loopback, the default, is the only protection. With `--host`
-another address (`0.0.0.0`, say), anyone who can reach the port can read and change the database, and `serve` prints a
-warning saying so.
+**There is no authentication or TLS.** Listening on loopback, the default, keeps out other hosts only: every user and
+process of the machine can connect and read and change the database, and so can a web page open in a local browser
+(Gremlin Server checks no WebSocket `Origin`). With `--host` another address (`0.0.0.0`, say), anyone who can reach the
+port can, and `serve` prints a warning saying so. Requests cannot reach the server's files or run code: `io()` is
+refused, and so are Groovy scripts and lambdas.
 
 ### Java
 

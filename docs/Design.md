@@ -27,8 +27,8 @@ AmoebaGraph's own `amoebagraph create`: this project opens and serves existing d
 rather than serving an empty new database.
 
 Not included (this version): property indexes (lookups by property value scan), multi-properties and meta-properties,
-`GraphComputer`, graph variables, full-text or geo search, Groovy script evaluation in the server, and server
-authentication or TLS.
+`GraphComputer`, graph variables, full-text or geo search, Groovy script evaluation and `io()` in the server, and
+server authentication or TLS.
 
 ## Identifiers
 
@@ -215,14 +215,17 @@ Not applied on a `GraphComputer` (not supported).
 YAML file and no `graphs` entries. It starts the server, then puts the one graph into the server's `GraphManager` as
 `graph` with its traversal source as `g`. The settings it sets:
 
-- `host` (default `127.0.0.1`) and `port` (default `8182`, Gremlin Server's). There is no authentication or TLS:
-  listening on loopback is the only protection, and another host opens the server to the network.
+- `host` (default `127.0.0.1`) and `port` (default `8182`, Gremlin Server's). There is no authentication or TLS.
+  Listening on loopback keeps out other hosts only: every user and process of the host can connect, and so can a web
+  page in a local browser, as Gremlin Server checks no WebSocket `Origin`. Another host opens the server to the
+  network.
 - `gremlinPool`, the worker pool (default 256). Every request blocks its worker on Aspen I/O, so the pool is sized as
   `amoebafs serve` sizes its NFS workers, not by the processor count.
 - `evaluationTimeout` (default 10 minutes, Gremlin Server's is 30 seconds), the longest a request may run.
 - Serializers: GraphBinary (`GraphBinaryMessageSerializerV1`) only, which the Java driver uses by default.
 - Script engines: `gremlin-lang` only, in place of the default `gremlin-groovy`. It parses Gremlin as a language and
-  runs no arbitrary code. Groovy scripts and lambdas are refused by the channelizer.
+  runs no arbitrary code. Groovy scripts and lambdas are refused by the channelizer, and `io()` by the traversal
+  source (below).
   Naming only `gremlin-lang` does not keep Groovy out: Gremlin Server's script engine manager finds `gremlin-groovy`
   on the class path (below) and evaluates with it a script of that language, a script of no language (Gremlin
   Server's default is `gremlin-groovy`), and the lambdas of a traversal; each runs arbitrary code in the server. So
@@ -232,6 +235,17 @@ YAML file and no `graphs` entries. It starts the server, then puts the one graph
   is not `gremlin-lang`, and to a `bytecode` request (a traversal) holding a lambda. A driver's traversals without
   lambdas, and `gremlin-lang` scripts, are evaluated; a `gremlin-lang` script names its traversal source with the
   alias `g` (the Java driver's `RequestOptions.addAlias("g", "g")`) (`ServeSuite`).
+
+- Traversal source: `server.ServedTraversalSource`, the graph's own (its strategies, `AmoebaGraphStepStrategy`
+  included) except that `io(file)` throws `UnsupportedOperationException` ("io() is not served: ..."). `io()` reads or
+  writes a file at any path the client names, as the server's user: GraphML, GraphSON or Gryo, so it could overwrite
+  any file the user may write, or load any such file into the database. Both ways in reach `io()` through this source:
+  a traversal's bytecode is replayed on it, and a `gremlin-lang` script's `g` is it (`GremlinLangScriptEngine` takes
+  only a `TraversalSource` binding; the graph bound as `graph` is not one). The refusal is in the source's class, not a
+  strategy, so no request undoes it: `withoutStrategies`, `withStrategies` and the other source methods return a clone,
+  which `Object.clone` keeps of this class (`ServeSuite`: write and read, over bytecode and `gremlin-lang`, with and
+  without `withoutStrategies`; the file is not created). In-process, `graph.traversal().io(...)` works as TinkerPop
+  defines it. What a request can still do is what Gremlin's steps do to the graph: read and change every element.
 
 Gremlin Server's Groovy cannot be left out of the dependencies, though it is never configured: excluding
 `gremlin-groovy` fails at start (`ServerGremlinExecutor` holds a `groovy.engine.GremlinExecutor`), and excluding
@@ -250,7 +264,8 @@ Groovy itself (`org.apache.groovy`) fails too (`GremlinExecutor` loads `GroovySc
 | `--evaluation-timeout <duration>` | `10m` | positive, such as `30s` |
 
 It makes an Aspen client registering `GraphDatabase.typeFactories`, loads the database (waiting at most 10 seconds;
-an absent one prints `Error: database '<name>' not found` and exits 1; it never creates one), starts `GremlinService`
+an absent one prints `Error: database '<name>' not found`, and one not loaded in time `Error: database '<name>' did
+not load within 10 seconds`, and exits 1; it never creates one), starts `GremlinService`
 on `AmoebaTinkerGraph.open(db)`, prints `AmoebaGraph Gremlin Server listening on <host>:<port>, database <name>`, and
 blocks the main thread forever (crash-only: it is stopped by killing it). A `--host` that is not a loopback address
 (`0.0.0.0` included) adds `Warning: no authentication; anyone who can reach <host>:<port> can read and change the
@@ -266,7 +281,8 @@ transaction when it succeeds and rolls it back when it fails: one request, one A
 that request only: its transaction is rolled back and the server keeps serving.
 
 **Evaluation timeout.** Gremlin Server interrupts the worker of a request that runs past `--evaluation-timeout`, and
-answers the client with its timeout error (`SERVER_ERROR_TIMEOUT`, 598). A worker blocked on AmoebaGraph gives up at
+answers the client with its timeout error (`SERVER_ERROR_TIMEOUT`, 598) unless the request's own error answers first
+(as an interrupted commit's does, below). A worker blocked on AmoebaGraph gives up at
 once: `Blocking.await` turns the `InterruptedException` into TinkerPop's `TraversalInterruptedException`, setting the
 thread's interrupt flag again, and a `WalkIterator` waiting in `hasNext` closes itself first, so its walk ends at its
 next element. The worker is then free for the next request. The futures waited on are not cancelled: a read finishes
@@ -274,12 +290,15 @@ unread, and a commit runs on.
 
 **Commits of unknown outcome.** What a client sees when it cannot know whether its change committed:
 
+- An evaluation timeout shorter than the commit's wait interrupts it. The commit fails a `TransactionException`
+  ("The wait for the commit was interrupted; it may have committed") whose cause is the
+  `TraversalInterruptedException`, embedded and served alike. Served, a sessionless request then fails with
+  `SERVER_ERROR` (500) and that message, not the timeout error (`ServeSuite`, with the commit's messages held back by
+  the test network). The commit runs on and may succeed.
 - AmoebaGraph gives up waiting on a commit after 2 minutes with `CommitOutcomeUnknown`, which `Blocking`'s 5 minute
-  wait lets through. The request (or the session's `commit()`) fails with a server error carrying AmoebaGraph's
-  message; the change may have committed.
-- An evaluation timeout shorter than the commit's wait interrupts it. The request fails with the timeout error, and
-  the commit runs on and may succeed. Embedded, an interrupted commit fails a `TransactionException` ("The wait for the
-  commit was interrupted; it may have committed") whose cause is the `TraversalInterruptedException`.
+  wait lets through. It takes the same path, a `TransactionException` from the commit with AmoebaGraph's message, so a
+  served request fails as above with that message (by that path; not tested with a real two minute wait). The change
+  may have committed.
 
 Either way the client finds out by reading: there is no automatic rerun, and a rerun of a change that did commit may
 fail (an id already in use) or apply twice.

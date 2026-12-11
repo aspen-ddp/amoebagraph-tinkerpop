@@ -36,4 +36,8 @@ Server authentication and TLS
   - Gremlin Server's own SimpleAuthenticator / Krb5Authenticator and its SSL settings are configured in code by
     GremlinService.settings; options on serve would choose them (a credentials file, a key and certificate).
   - Its authorization handler logs the authenticated user's name on a refusal, so it needs authentication on.
-  - GremlinLangOnlyChannelizer must stay the channelizer (it extends WebSocketChannelizer, which handles both).
+  - GremlinLangOnlyChannelizer must stay the channelizer: it extends WebSocketChannelizer, which supports both
+    Gremlin Server's authentication handler and its SSL settings, so neither needs another channelizer. Moving to
+    the HTTP or unified channelizer would need the GremlinLangOnly guard added there.
+  - Loopback does not keep out other users and processes of the host, nor web pages in a local browser: Gremlin
+    Server checks no WebSocket Origin. Authentication is what would.

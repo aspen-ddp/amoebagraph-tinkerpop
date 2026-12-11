@@ -43,7 +43,8 @@ object WalkIterator:
     override def next(): A =
       try handover.next()
       finally Reference.reachabilityFence(this)
-    // Runs the handover's close at most once, here or by the cleaner
+    // Runs the cleaner's action at most once, here or by the cleaner. The handover's close may also run from its own
+    // hasNext, on an interrupt: it is idempotent
     override def close(): Unit = cleanable.clean()
 
   /** A one-slot handover between the walk, on Aspen's client context, and the consumer, on its own thread.

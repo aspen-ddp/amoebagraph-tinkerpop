@@ -10,7 +10,8 @@ import scala.concurrent.duration.*
 /** Gremlin Server configured in code: no YAML, no graphs file, and nothing evaluated by Groovy (`GremlinLangOnly`) */
 object GremlinService:
 
-  /** @param host the address to listen on. The loopback default is the only protection: there is no authentication
+  /** @param host the address to listen on. There is no authentication: loopback, the default, keeps out other hosts, not
+    *   other users and processes of this one
     * @param workers Gremlin Server's worker pool (`gremlinPool`). Every request blocks its worker on Aspen I/O
     * @param evaluationTimeout the longest a request may run
     */
@@ -29,7 +30,7 @@ object GremlinService:
     val executor = server.start().join()
     val graphs = executor.getGraphManager
     graphs.putGraph(GraphName, graph)
-    graphs.putTraversalSource(TraversalSourceName, graph.traversal())
+    graphs.putTraversalSource(TraversalSourceName, new ServedTraversalSource(graph))
     server
 
   private def settings(options: Options): Settings =

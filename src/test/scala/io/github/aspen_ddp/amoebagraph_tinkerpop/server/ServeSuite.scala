@@ -1,14 +1,16 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop.server
 
 import io.github.aspen_ddp.amoebagraph.{GraphDatabase, TypedId}
-import io.github.aspen_ddp.amoebagraph_tinkerpop.BlockingAspen
+import io.github.aspen_ddp.amoebagraph_tinkerpop.{AmoebaTinkerGraph, BlockingAspen}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.cmdline.Main
 import org.apache.tinkerpop.gremlin.driver.{Client, Cluster, RequestOptions}
 import org.apache.tinkerpop.gremlin.driver.exception.ResponseException
 import org.apache.tinkerpop.gremlin.driver.remote.DriverRemoteConnection
 import org.apache.tinkerpop.gremlin.process.traversal.AnonymousTraversalSource.traversal
 import org.apache.tinkerpop.gremlin.process.traversal.P
-import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.{GraphTraversalSource, __}
+import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.{GraphTraversal, GraphTraversalSource, __}
+import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.LazyBarrierStrategy
+import org.apache.tinkerpop.gremlin.process.traversal.strategy.verification.ReadOnlyStrategy
 import org.apache.tinkerpop.gremlin.server.GremlinServer
 import org.apache.tinkerpop.gremlin.process.traversal.Traverser
 import org.apache.tinkerpop.gremlin.structure.{T, Vertex}
@@ -109,6 +111,9 @@ class ServeSuite extends AnyFunSuite with Matchers with TimeLimitedTests:
         refused("System.getProperty('user.name')", RequestOptions.build().language("gremlin-groovy").create())
         // Gremlin Server's default language is gremlin-groovy
         refused("1+1", RequestOptions.build().create())
+        // Only gremlin-lang itself, exactly
+        refused("g.V().count()", RequestOptions.build().language("Gremlin-Lang").addAlias("g", "g").create())
+        refused("1+1", RequestOptions.build().language("nope").create())
 
         val lang = RequestOptions.build().language("gremlin-lang").addAlias("g", "g").create()
         client.submit("g.V().count()", lang).all().get(30, TimeUnit.SECONDS).get(0).getLong shouldBe 0L
@@ -118,9 +123,22 @@ class ServeSuite extends AnyFunSuite with Matchers with TimeLimitedTests:
       val src = g(cluster)
       src.addV("p").iterate()
       val lambda = Lambda.function[Traverser[Vertex], AnyRef]("System.getProperty('user.name')")
-      val e = intercept[ExecutionException](src.V().map(lambda).promise(_.toList).get(30, TimeUnit.SECONDS))
-      responseError(e).getResponseStatusCode shouldBe ResponseStatusCode.REQUEST_ERROR_INVALID_REQUEST_ARGUMENTS
+      def lambdaRefused(t: GraphTraversal[?, ?]): Unit =
+        val e = intercept[ExecutionException](t.promise(_.toList).get(30, TimeUnit.SECONDS))
+        responseError(e).getResponseStatusCode shouldBe ResponseStatusCode.REQUEST_ERROR_INVALID_REQUEST_ARGUMENTS
+      lambdaRefused(src.V().map(lambda))
+      // Nested in a child traversal, and in a source instruction
+      lambdaRefused(src.V().where(__.map(lambda)))
+      lambdaRefused(src.withSack(Lambda.supplier[AnyRef]("System.getProperty('user.name')")).V().sack())
       src.V().count().next() shouldBe 1L
+
+      // In a session too
+      val session = cluster.connect[Client](java.util.UUID.randomUUID().toString)
+      try
+        val e = intercept[ExecutionException](
+          session.submit("1+1", RequestOptions.build().language("gremlin-groovy").create()).all().get(30, TimeUnit.SECONDS))
+        responseError(e).getResponseStatusCode shouldBe ResponseStatusCode.REQUEST_ERROR_INVALID_REQUEST_ARGUMENTS
+      finally session.close()
 
   test("a traversal over the evaluation timeout fails with a timeout, and its worker is freed"):
     // One worker: a request whose walk ignored the interrupt would hold it, and the next request would wait behind it
@@ -134,6 +152,74 @@ class ServeSuite extends AnyFunSuite with Matchers with TimeLimitedTests:
       val e = intercept[ExecutionException](endless.promise(_.next()).get(60, TimeUnit.SECONDS))
       responseError(e).getResponseStatusCode shouldBe ResponseStatusCode.SERVER_ERROR_TIMEOUT
       src.V().count().promise(_.next()).get(30, TimeUnit.SECONDS) shouldBe 1L
+
+  test("io() is refused over bytecode and gremlin-lang, and withoutStrategies does not undo it"):
+    val dir = os.temp.dir(prefix = "serve-io")
+    try
+      withServer(): (db, cluster) =>
+        val src = g(cluster)
+        src.addV("p").iterate()
+        def refusedRemotely(t: GraphTraversal[?, ?]): Unit =
+          val e = intercept[ExecutionException](t.promise(_.toList).get(30, TimeUnit.SECONDS))
+          responseError(e).getMessage should include (ServedTraversalSource.IoRefused)
+        val written = dir / "written.xml"
+        refusedRemotely(src.io(written.toString).write())
+        refusedRemotely(src.withoutStrategies(classOf[ReadOnlyStrategy], classOf[LazyBarrierStrategy])
+          .io(written.toString).write())
+        refusedRemotely(src.withStrategies(ReadOnlyStrategy.instance()).io(written.toString).write())
+
+        // A file to read: written in-process, where io() is the graph's own
+        val existing = dir / "existing.xml"
+        AmoebaTinkerGraph.open(db).traversal().io(existing.toString).write().iterate()
+        os.exists(existing) shouldBe true
+        refusedRemotely(src.io(existing.toString).read())
+
+        val client = cluster.connect[Client]()
+        try
+          val lang = RequestOptions.build().language("gremlin-lang").addAlias("g", "g").create()
+          for script <- List(s"g.io('$written').write()", s"g.io('$existing').read()",
+                             s"g.withoutStrategies(ReadOnlyStrategy).io('$written').write()") do
+            withClue(s"$script: "):
+              val e = intercept[ExecutionException](client.submit(script, lang).all().get(30, TimeUnit.SECONDS))
+              responseError(e).getMessage should include (ServedTraversalSource.IoRefused)
+        finally client.close()
+
+        os.exists(written) shouldBe false
+        src.V().count().next() shouldBe 1L
+    finally os.remove.all(dir)
+
+  test("a commit interrupted by the evaluation timeout: what the client sees"):
+    val own = BlockingAspen()
+    try
+      val (name, _) = own.newNamedDatabase()
+      val port = freePort()
+      val server = Console.withOut(new ByteArrayOutputStream())(Main.startServing(own.client, name,
+        GremlinService.Options(port = port, workers = 1, evaluationTimeout = 2.seconds))).toOption.get
+      try
+        val cluster = Cluster.build("127.0.0.1").port(port).create()
+        try
+          val src = g(cluster)
+          own.dropTransactionMessages(true)
+          val e = intercept[ExecutionException](
+            src.addV("p").property(T.id, 9L).promise(_.iterate()).get(60, TimeUnit.SECONDS))
+          own.dropTransactionMessages(false)
+          val error = responseError(e)
+          // Not the timeout error: the interrupted commit's TransactionException answers first
+          error.getResponseStatusCode shouldBe ResponseStatusCode.SERVER_ERROR
+          error.getMessage should include ("may have committed")
+          // The worker is free again
+          src.V().count().promise(_.next()).get(30, TimeUnit.SECONDS)
+        finally cluster.close()
+      finally server.stop().join()
+    finally own.shutdown()
+
+  test("serve fails with a one-line error when the database does not load in time"):
+    val (name, _) = aspen.newNamedDatabase()
+    val out = new ByteArrayOutputStream()
+    val started = Console.withOut(out)(Main.startServing(aspen.client, name,
+      GremlinService.Options(port = freePort()), loadTimeout = 1.nanosecond))
+    started shouldBe Left(1)
+    out.toString.trim shouldBe s"Error: database '$name' did not load within 1 nanosecond"
 
   test("serve fails with a one-line error when the database does not exist"):
     val out = new ByteArrayOutputStream()

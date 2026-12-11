@@ -35,7 +35,7 @@ Package root: `src/main/scala/io/github/aspen_ddp/amoebagraph_tinkerpop/`
 | `codec` | `IdCodec`, `ValueCodec`: ids and property values to and from AmoebaGraph's bytes |
 | `impl` | `Blocking` (awaiting futures, error translation), `WalkIterator` (a push walk as a `CloseableIterator`) |
 | `strategy` | `AmoebaGraphStep`, `AmoebaGraphStepStrategy` |
-| `server` | `GremlinService`: Gremlin Server configured in code; `GremlinLangOnly` and its channelizer, refusing what Groovy would evaluate |
+| `server` | `GremlinService`: Gremlin Server configured in code; `GremlinLangOnly` and its channelizer, refusing what Groovy would evaluate; `ServedTraversalSource`, refusing `io()` |
 | `cmdline` | `TinkerpopArgs`, `Main`: the command line program |
 
 Tests, in `src/test/scala/io/github/aspen_ddp/amoebagraph_tinkerpop/`: `BlockingAspen` (a real-threaded in-memory
