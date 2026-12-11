@@ -17,7 +17,8 @@ import scala.jdk.CollectionConverters.*
   * Its iterator: with ids, the elements of those ids; else, if a folded container is on `T.label` with `eq` or
   * `within`, the label walks of its labels, one after another; else the full walk. Every folded container still
   * filters what the iterator yields. The iterator is a lazy `CloseableIterator` over the walk, so a traversal that
-  * stops early (`limit()`) ends the walk: closing the step closes it, and a step reset or re-run closes the one before
+  * stops early (`limit()`) ends the walk: closing the step closes it, and a step reset or re-run closes the one before.
+  * A clone owns its own walk and never closes the original's
   */
 final class AmoebaGraphStep[S, E <: Element](original: GraphStepContract[S, E])
   extends GraphStep[S, E](original.getTraversal, original.getReturnClass, original.isStartStep,
@@ -28,9 +29,13 @@ final class AmoebaGraphStep[S, E <: Element](original: GraphStepContract[S, E])
     ids = null
   original.getLabels.asScala.foreach(addLabel)
 
-  private val hasContainers = new java.util.ArrayList[HasContainer]()
+  // Vars for `clone`, which gives the copy its own
+  private var hasContainers = new java.util.ArrayList[HasContainer]()
   // The iterator last supplied, closed when the next is supplied or the step is reset or closed
   private var current: CloseableIterator[E] | Null = null
+  // The step that supplied `current`. A copy made by `clone` starts with the original's `current` and `owner` (a
+  // field-wise copy, then its `reset`), and must not close the original's live walk
+  private var owner: AmoebaGraphStep[S, E] = this
 
   setIteratorSupplier(() => supply())
 
@@ -64,8 +69,20 @@ final class AmoebaGraphStep[S, E <: Element](original: GraphStepContract[S, E])
   private def closeCurrent(): Unit =
     val c = current
     current = null
-    if c != null then
+    if c != null && (owner eq this) then
       c.close()
+
+  /** A copy with its own containers, its own supplier and no iterator. `AbstractStep.clone` copies the fields and
+    * resets the copy, whose `closeCurrent` then sees the original's iterator under the original's `owner` and leaves it
+    * alone; the copy's supplier, copied bound to the original, is rebound to the copy
+    */
+  override def clone(): AmoebaGraphStep[S, E] =
+    val copy = super.clone().asInstanceOf[AmoebaGraphStep[S, E]]
+    copy.current = null
+    copy.owner = copy
+    copy.hasContainers = new java.util.ArrayList[HasContainer](hasContainers)
+    copy.setIteratorSupplier(() => copy.supply())
+    copy
 
   override def getHasContainers: java.util.List[HasContainer] = java.util.Collections.unmodifiableList(hasContainers)
 

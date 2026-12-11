@@ -201,7 +201,9 @@ Every folded container still filters what the iterator yields, so the results ar
 strategy; only the walk changes. Other predicates on the label (`neq`, `without`, text predicates) and property `has`
 steps walk every element and filter: there are no property indexes. Unlike TinkerGraph's step, which copies its
 matches into a list, the iterator is lazy over the walk: a traversal that stops early (`limit()`) ends the walk when
-the traversal closes its steps, and the step closes its previous iterator when it supplies another or is reset.
+the traversal closes its steps, and the step closes its previous iterator when it supplies another or is reset. A
+cloned step (`traversal.clone()`, even of a traversal under way) has its own containers and its own walk, and never
+closes the original's.
 Not applied on a `GraphComputer` (not supported).
 
 ## Server

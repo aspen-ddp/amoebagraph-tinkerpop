@@ -103,6 +103,28 @@ class LabelWalkSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll wi
     ids(g.E().hasLabel("x", "y")).size shouldBe 25
     ids(g.E().hasLabel("x").has(T.id, P.within("x1", "y1", "x2"))) shouldBe Set("x1", "x2")
 
+  test("a traversal cloned after it started owns its walk, the original keeps its own"):
+    def check(make: () => Traversal[?, ? <: org.apache.tinkerpop.gremlin.structure.Element], expected: Set[AnyRef]) =
+      val original = make()
+      val first = original.next().id()
+      val copy = original.asAdmin().clone()
+      // Interleaved, so each step's supply and close run while the other's walk is live
+      val fromOriginal = scala.collection.mutable.ArrayBuffer[AnyRef](first)
+      val fromCopy = scala.collection.mutable.ArrayBuffer[AnyRef]()
+      while original.hasNext || copy.hasNext do
+        if copy.hasNext then
+          fromCopy += copy.next().id()
+        if original.hasNext then
+          fromOriginal += original.next().id()
+      fromOriginal.toList.sorted(using Ordering.by[AnyRef, String](_.toString)) shouldBe
+        expected.toList.sorted(using Ordering.by[AnyRef, String](_.toString))
+      fromCopy.toSet shouldBe expected
+      fromCopy.size shouldBe expected.size
+      // A clone of the clone, reset by its cloning, runs whole and leaves the others alone
+      copy.asAdmin().clone().toList.size shouldBe expected.size
+    check(() => g.V().hasLabel("a"), (0 until 20).map(i => s"a$i": AnyRef).toSet)
+    check(() => g.E().hasLabel("x"), (0 until 20).map(i => s"x$i": AnyRef).toSet)
+
   test("limit over a label walk ends it"):
     // Settled: threads of earlier work that are ending have ended
     g.V().hasLabel("a").limit(1).toList
