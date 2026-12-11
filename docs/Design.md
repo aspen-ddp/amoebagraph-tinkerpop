@@ -74,7 +74,8 @@ payload, without the version byte. Collections nest. Float and Double are normal
 every NaN becomes the canonical NaN and -0.0 becomes 0.0. Equal values therefore always encode to equal bytes (a Set's
 insertion order, a BigDecimal's trailing zeros and the NaN bit pattern do not matter). Every scalar encoding except
 BigDecimal orders by unsigned byte comparison as the values order (OffsetDateTime orders by instant, then offset);
-BigDecimal is canonical but not order-preserving, which a later index design revisits.
+BigDecimal is canonical but not order-preserving (the scale comes first), which a later index design revisits
+(`Backlog.txt`, "Using AmoebaGraph's property indexes").
 
 Other types (including null, `Character` and arbitrary objects) are refused with TinkerPop's
 `Property.Exceptions.dataTypeOfPropertyValueNotSupported`. Bytes that are not in this format (no version byte 1, an
@@ -157,7 +158,8 @@ transaction.
   have committed). There is no automatic rerun: a traversal may have had effects outside the graph. The transaction has
   ended either way.
 - `rollback()` drops the transaction: nothing has been written to Aspen before the commit.
-- Threaded transactions (`createThreadedTx`) are not supported.
+- Threaded transactions (`createThreadedTx`) are not supported: it fails TinkerPop's
+  `threadedTransactionsNotSupported` (`Backlog.txt`, "Threaded transactions").
 - **Blocking.** The Structure API is synchronous and AmoebaGraph's is asynchronous: every call blocks its thread on
   AmoebaGraph's futures. It must never be made on the Aspen client's execution context (`client.clientContext`), as
   from a callback of one of AmoebaGraph's futures: the work that would complete the future waits behind it.
@@ -188,6 +190,19 @@ blocks on the handover. Closing the iterator, or dropping it (a cleaner closes i
 pending `fn`, which ends the walk. An interrupt of the consumer waiting in `hasNext` closes the iterator too, and
 throws TinkerPop's `TraversalInterruptedException` with the interrupt flag kept (see "Server", "Evaluation timeout").
 Walks are not isolated (AmoebaGraph's semantics), which TinkerPop does not require.
+
+- **An iterator that outlives its transaction's commit** (or rollback) walks on in the `GraphTransaction` it started
+  in, not the thread's next one: it sees that transaction's own writes over the committed state, as it did before,
+  and yields each element its transaction created once, committed or not; after a rollback it still yields the
+  rolled-back writes, which no other read sees (`TransactionSuite`). Its elements are
+  handles, so reads and writes through them go through the thread's current transaction. A commit does not close
+  open iterators; a traversal closes its own when it ends. Tested on small graphs only: not a walk long enough to
+  meet, in the committed state, an element its own transaction created and committed while the walk was under way.
+- **A far vertex removed mid-walk.** `vertex.vertices(...)` reads the vertex's edge list when its walk starts, then
+  reads each far vertex in the transaction as the consumer reaches it. A far vertex removed in between, by the walk's
+  own transaction or committed by another, fails the walk at that element with the `NoSuchElementException` "The
+  Vertex with id … does not exist in the graph" (`TransactionSuite`): it is not skipped. `edge.vertices(...)` reads its
+  ends the same way and fails likewise. `vertex.edges(...)` yields the edges as read and does not read their far ends.
 
 **Label walks.** `strategy.AmoebaGraphStepStrategy`, a provider optimization registered with TinkerPop's default
 strategies for `AmoebaTinkerGraph` (in its companion), replaces each graph step (`g.V()`, `g.E()`) with a
@@ -280,13 +295,17 @@ transaction when it succeeds and rolls it back when it fails: one request, one A
 `commit()` or `rollback()`. A failing request (a property value the encoding refuses, a commit's `ReadConflict`) fails
 that request only: its transaction is rolled back and the server keeps serving.
 
-**Evaluation timeout.** Gremlin Server interrupts the worker of a request that runs past `--evaluation-timeout`, and
-answers the client with its timeout error (`SERVER_ERROR_TIMEOUT`, 598) unless the request's own error answers first
-(as an interrupted commit's does, below). A worker blocked on AmoebaGraph gives up at
-once: `Blocking.await` turns the `InterruptedException` into TinkerPop's `TraversalInterruptedException`, setting the
+**Evaluation timeout.** Gremlin Server's timer interrupts the worker of a request that runs past
+`--evaluation-timeout`. The timer answers the client itself only when the worker has not started the request; a worker
+marks the request started (`setStartedResponse`) before anything else, so once it runs, the answer is whatever the
+worker's evaluation throws, and there is no race between the two. A worker blocked on AmoebaGraph gives up at once:
+`Blocking.await` turns the `InterruptedException` into TinkerPop's `TraversalInterruptedException`, setting the
 thread's interrupt flag again, and a `WalkIterator` waiting in `hasNext` closes itself first, so its walk ends at its
-next element. The worker is then free for the next request. The futures waited on are not cancelled: a read finishes
-unread, and a commit runs on.
+next element. An interrupted read or walk throws that `TraversalInterruptedException`, which Gremlin Server answers
+with its timeout error (`SERVER_ERROR_TIMEOUT`, 598, "A timeout occurred during traversal evaluation ..."). An
+interrupted commit throws a `TransactionException` instead (below), which it answers `SERVER_ERROR` (500). The worker
+is then free for the next request. The futures waited on are not cancelled: a read finishes unread, and a commit runs
+on.
 
 **Commits of unknown outcome.** What a client sees when it cannot know whether its change committed:
 
@@ -396,6 +415,13 @@ static forwarder). Keys: `amoebagraph.client-config`, the path of the Aspen clie
 network's cache (optional). A missing required key fails with an `IllegalArgumentException` naming it, before any I/O;
 an absent database fails `IllegalArgumentException("No AmoebaGraph database named '<name>'")`. The graph makes its own
 Aspen client, registering `GraphDatabase.typeFactories`, and `close()` shuts that client and its network down.
+
+**SnakeYAML.** `gremlin-core` brings SnakeYAML 2.0, which would evict Aspen's 1.25; 2.0 has no
+`SafeConstructor()`, with which Aspen reads every YAML file, so no Aspen client configuration would load (`serve`,
+`open(conf)` and `list` all fail with a `NoSuchMethodError`, which the in-memory tests never see). `build.sbt` pins
+Aspen's 1.25 (`dependencyOverrides`). 2.0's API is used only by YAML-file loaders this project never calls: Gremlin
+Server's `Settings.read` (its settings are made in code), commons-configuration's `YAMLConfiguration` and Groovy's
+sandbox settings. `MainSuite` loads YAML through Aspen to keep it so.
 
 The test JVM runs with `--enable-native-access=ALL-UNNAMED` (zstd-jni and Netty load native code) and
 `--sun-misc-unsafe-memory-access=allow` (Scala's lazy vals), which silence the JDK's warnings at startup; so does the

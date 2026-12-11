@@ -1,7 +1,7 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop
 
 import io.github.aspen_ddp.amoebagraph.error.ReadConflict
-import org.apache.tinkerpop.gremlin.structure.{T, Vertex}
+import org.apache.tinkerpop.gremlin.structure.{Direction, T, Vertex}
 import org.apache.tinkerpop.gremlin.structure.util.TransactionException
 import org.apache.tinkerpop.gremlin.process.traversal.util.TraversalInterruptedException
 import org.scalatest.BeforeAndAfterAll
@@ -11,6 +11,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatest.time.{Millis, Seconds, Span}
 
 import java.util.concurrent.{ExecutionException, ExecutorService, Executors}
+import scala.jdk.CollectionConverters.*
 
 /** The thread-local transaction: each thread's reads and writes, commit and rollback */
 class TransactionSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll with Eventually:
@@ -98,6 +99,63 @@ class TransactionSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll 
       on(a)(v.value[String]("name")) shouldBe "b"
       on(b)(v.value[String]("name")) shouldBe "c"
       on(b)(graph.tx().rollback())
+
+  test("an iterator outlives its transaction's commit: it walks on in the transaction it started in"):
+    val graph = newGraph()
+    Seq("a", "b", "c").foreach(id => graph.addVertex(T.id, id))
+    graph.tx().commit()
+    val readOnly = graph.vertices()
+    val first = readOnly.next().id()
+    graph.tx().commit()
+    graph.tx().isOpen shouldBe false
+    (first :: readOnly.asScala.map(_.id()).toList).toSet shouldBe Set("a", "b", "c")
+    // With writes: the walk still yields the elements its transaction created, now committed, once each
+    graph.addVertex(T.id, "x")
+    graph.addVertex(T.id, "0")
+    val written = graph.vertices()
+    val next = written.next().id()
+    graph.tx().commit()
+    val all = next :: written.asScala.map(_.id()).toList
+    all.sortBy(_.toString) shouldBe List("0", "a", "b", "c", "x")
+    // After a rollback too: it still sees the writes rolled back
+    graph.addVertex(T.id, "y")
+    val rolledBack = graph.vertices()
+    val one = rolledBack.next().id()
+    graph.tx().rollback()
+    (one :: rolledBack.asScala.map(_.id()).toList) should contain ("y")
+    graph.vertices("y").hasNext shouldBe false
+
+  test("a far vertex removed mid-walk fails the walk, removed in the transaction or by another"):
+    val graph = newGraph()
+    def star(): Vertex =
+      val a = graph.addVertex()
+      a.addEdge("e", graph.addVertex(T.id, s"${a.id()}-b"))
+      a.addEdge("e", graph.addVertex(T.id, s"${a.id()}-c"))
+      graph.tx().commit()
+      a
+    // Removed by the walk's own transaction, after the walk read the edges
+    val own = star()
+    val ownWalk = own.vertices(Direction.OUT)
+    val ownFirst = ownWalk.next().id().toString
+    graph.vertices(other(own, ownFirst)).next().remove()
+    a[NoSuchElementException] should be thrownBy ownWalk.hasNext
+    graph.tx().rollback()
+    // Removed and committed by another transaction
+    val theirs = star()
+    withThreads: (x, y) =>
+      val (walk, first) = on(x):
+        val walk = theirs.vertices(Direction.OUT)
+        (walk, walk.next().id().toString)
+      on(y):
+        graph.vertices(other(theirs, first)).next().remove()
+        graph.tx().commit()
+      val e = the[NoSuchElementException] thrownBy on(x)(walk.hasNext)
+      e.getMessage should include ("does not exist")
+
+  /** The far end of the star's two edges that is not `first` */
+  private def other(center: Vertex, first: String): String =
+    val (b, c) = (s"${center.id()}-b", s"${center.id()}-c")
+    if first == b then c else b
 
   test("an interrupted commit fails TransactionException, may have committed, and keeps the interrupt"):
     val graph = newGraph()

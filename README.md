@@ -63,6 +63,8 @@ amoebagraph.network-cache-dir=/var/cache/amoebagraph-tinkerpop
   ended by `commit()` or `rollback()`. A commit with no writes commits nothing. A failed commit throws a
   `TransactionException` whose cause is AmoebaGraph's error: `ReadConflict` and `TooManyCollisions` mean nothing was
   committed and the work can be run again; `CommitOutcomeUnknown` means it may have committed.
+- Finish or close a traversal's iterators before `commit()` or `rollback()`: one left open walks on in the
+  transaction it started in, still seeing that transaction's writes, even rolled-back ones.
 - Ids are `Long` (any integral number is stored as one, so `g.V(1)` finds `1L`), `String` or `UUID`; without one, a
   random UUID. Property values: booleans, numbers, strings, UUIDs, dates, byte arrays, and lists, sets and maps of them.
 - **Never block on the Aspen client's own execution context** (`client.clientContext`), as from a callback of one of

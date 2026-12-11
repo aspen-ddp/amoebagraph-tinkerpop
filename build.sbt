@@ -52,6 +52,11 @@ lazy val root = (project in file(".")).
       "netty-transport-native-kqueue", "netty-transport-native-unix-common", "netty-transport-rxtx",
       "netty-transport-sctp", "netty-transport-udt",
     ).map("io.netty" % _ % nettyVersion),
+    // Aspen's SnakeYAML. gremlin-core brings 2.0, which would evict Aspen's 1.25 and lacks the SafeConstructor()
+    // Aspen reads every YAML file with: no client config would load. 2.0's API is needed only by YAML-file loaders
+    // this project never calls (Gremlin Server's Settings.read, commons-configuration's YAMLConfiguration, Groovy's
+    // sandbox settings)
+    dependencyOverrides += "org.yaml" % "snakeyaml" % "1.25",
 
     // The program (sbt 'run serve ...') runs in a JVM of its own: it ends with System.exit, and serve never returns
     Compile / run / fork := true,

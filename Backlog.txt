@@ -21,6 +21,9 @@ Using AmoebaGraph's property indexes
     covers a (label, key) with eq, within, or a range predicate (gt, gte, lt, lte, between, inside), answers from the
     index; the remaining has() steps filter the result as usual. A key indexed on several labels with no label in the
     traversal can union those indexes only if every vertex with the key has an indexed label; otherwise scan.
+  - BigDecimal values (tag 9) are canonical but not yet order-preserving: the encoding puts the scale first, so
+    unsigned byte order is not value order. Range lookups on a BigDecimal key need a new encoding (a new tag; the
+    format never changes incompatibly) before an index can range over it; equality lookups work as they are.
   - Only enabled indexes are used: one still building would miss vertices.
   - Expose index management through the provider: AmoebaGraph's commands for scripts and operators, and perhaps a
     provider-specific management API, as JanusGraph's ManagementSystem, for applications. Unique indexes surface as
@@ -41,3 +44,18 @@ Server authentication and TLS
     the HTTP or unified channelizer would need the GremlinLangOnly guard added there.
   - Loopback does not keep out other users and processes of the host, nor web pages in a local browser: Gremlin
     Server checks no WebSocket Origin. Authentication is what would.
+  - serve's --host default stays 127.0.0.1 until then.
+
+Threaded transactions
+  AmoebaTransaction, AmoebaFeatures (supportsThreadedTransactions)
+  tx().createThreadedTx() fails Transaction.Exceptions.threadedTransactionsNotSupported, and the feature is declared
+  off: every transaction is the calling thread's own. A threaded transaction is one GraphTransaction shared by the
+  threads given it, outside the thread-local, committed or rolled back once by any of them. Notes:
+  - AmoebaGraph's GraphTransaction is already safe to buffer writes into from several threads; check commit: what a
+    write racing a commit on another thread does (it must fail, not be silently dropped), and that the provider's
+    "wrote" mark is shared with it.
+  - The returned Graph is a view over the same database whose tx() is that one transaction and whose elements go
+    through it, not through the thread-local: handles are bound to the graph, so a handle from the view reads through
+    the threaded transaction.
+  - TinkerPop's structure suite has threaded transaction tests (TransactionTest), which start running once the feature
+    is declared on.
