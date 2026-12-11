@@ -11,9 +11,11 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import java.nio.file.FileAlreadyExistsException
-import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import java.security.{KeyPair, SecureRandom}
 import java.time.{Duration, Instant, ZoneOffset}
 import java.util.Date
+import scala.util.control.NonFatal
 
 /** The self-signed certificate of `serve --tls-dir`: EC P-256, valid for 10 years, subject `CN=AmoebaGraph Gremlin
   * Server`, not a CA, `serverAuth`, with the names the server is reached by as subject alternative names.
@@ -28,8 +30,8 @@ object SelfSigned:
 
   /** The `(cert.pem, key.pem)` of `dir`. When the directory holds neither it is created (mode 0700) and both are
     * generated; otherwise they are used as they are, whatever `host` and `extraNames` are. Throws `TlsError` when
-    * `dir` is a file or holds one of the two only. Two processes generating at once end up with one pair: the key is
-    * written first, and only its writer writes the certificate.
+    * `dir` is a file or holds one of the two only, or when generating fails to write. Two processes generating at once
+    * end up with one pair: the key is written first, and only its writer writes the certificate.
     */
   def ensure(dir: os.Path, host: String, extraNames: List[String]): (os.Path, os.Path) =
     val cert = dir / "cert.pem"
@@ -40,7 +42,7 @@ object SelfSigned:
       try
         os.makeDir.all(dir, dirPerms)
       catch
-        case e: Exception => throw new TlsError(s"Cannot create $dir: ${e.getMessage}")
+        case NonFatal(e) => throw new TlsError(s"Cannot create $dir: ${oneLine(e)}")
       generate(cert, key, host, extraNames)
     if !waitFor(cert) then
       throw new TlsError(s"$dir holds key.pem but not cert.pem: delete it to generate a new pair")
@@ -65,11 +67,24 @@ object SelfSigned:
     os.exists(path)
 
   private def generate(cert: os.Path, key: os.Path, host: String, extraNames: List[String]): Unit =
+    // Built and signed before anything is written: only an I/O failure or a crash can leave key.pem alone
     val pair = CertificateAuthority.generateKeyPair()
+    val certificate = selfSign(pair, host, extraNames)
     try
       SecretFile.write(key, Pem.encodePrivateKey(pair.getPrivate).getBytes(StandardCharsets.UTF_8), createNew = true)
     catch
       case _: FileAlreadyExistsException => return // lost the race: the winner writes the certificate
+      case NonFatal(e) => throw new TlsError(s"Cannot write $key: ${oneLine(e)}")
+    // Moved into place whole: a process finding cert.pem never reads half of it
+    val partial = cert / os.up / ".cert.pem.partial"
+    try
+      os.write.over(partial, Pem.encodeCertificate(certificate).getBytes(StandardCharsets.UTF_8), certPerms)
+      os.perms.set(partial, certPerms) // not narrowed by a umask
+      os.move(partial, cert, atomicMove = true)
+    catch
+      case NonFatal(e) => throw new TlsError(s"Cannot write $cert: ${oneLine(e)}")
+
+  private def selfSign(pair: KeyPair, host: String, extraNames: List[String]): X509Certificate =
     val (dnsNames, ips) = subjectNames(host, extraNames)
     val name = new X500Name(Subject)
     val builder = new JcaX509v3CertificateBuilder(
@@ -89,9 +104,7 @@ object SelfSigned:
     builder.addExtension(Extension.subjectKeyIdentifier, false,
       new JcaX509ExtensionUtils().createSubjectKeyIdentifier(pair.getPublic))
     val signer = new JcaContentSignerBuilder("SHA256withECDSA").build(pair.getPrivate)
-    val certificate = new JcaX509CertificateConverter().getCertificate(builder.build(signer))
-    // Moved into place whole: a process finding cert.pem never reads half of it
-    val partial = cert / os.up / ".cert.pem.partial"
-    os.write.over(partial, Pem.encodeCertificate(certificate).getBytes(StandardCharsets.UTF_8), certPerms)
-    os.perms.set(partial, certPerms) // not narrowed by a umask
-    os.move(partial, cert, atomicMove = true)
+    new JcaX509CertificateConverter().getCertificate(builder.build(signer))
+
+  private def oneLine(e: Throwable): String =
+    Option(e.getMessage).getOrElse(e.getClass.getSimpleName).linesIterator.mkString(" ")

@@ -115,6 +115,17 @@ class ServerTlsSuite extends AnyFunSuite with Matchers:
     os.write(file, "x")
     a [TlsError] should be thrownBy ServerTls.load(TlsSetting.Directory(file, Nil), "127.0.0.1")
 
+  test("a directory that cannot be written is an error naming the file"):
+    assume(System.getProperty("user.name") != "root", "root writes any directory")
+    val dir = tempDir()
+    os.perms.set(dir, "r-x------")
+    try
+      val e = the [TlsError] thrownBy ServerTls.load(TlsSetting.Directory(dir, Nil), "127.0.0.1")
+      e.getMessage should include ((dir / "key.pem").toString)
+      e.getMessage.linesIterator.size shouldBe 1
+      os.list(dir) shouldBe empty
+    finally os.perms.set(dir, "rwx------")
+
   test("Off is an error"):
     a [TlsError] should be thrownBy ServerTls.load(TlsSetting.Off, "127.0.0.1")
 
