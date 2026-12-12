@@ -5,11 +5,13 @@ import io.github.aspen_ddp.amoebagraph.error.{IndexNotFound, IndexNotReady, Inde
   IdTooLarge, LabelTooLarge, PropertyKeyTooLarge, PropertyValueTooLarge}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.codec.{IdCodec, ValueCodec}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.impl.{Blocking, WalkIterator}
+import io.github.aspen_ddp.amoebagraph_tinkerpop.service.IndexServices
 import io.github.aspen_ddp.amoebagraph_tinkerpop.strategy.{AmoebaGraphStepStrategy, IndexPlan, Probe, ProbePart}
 import io.github.aspen_ddp.aspen.cmdline.ClientSession
 import org.apache.commons.configuration2.{BaseConfiguration, Configuration}
 import org.apache.tinkerpop.gremlin.process.computer.GraphComputer
 import org.apache.tinkerpop.gremlin.process.traversal.TraversalStrategies
+import org.apache.tinkerpop.gremlin.structure.service.ServiceRegistry
 import org.apache.tinkerpop.gremlin.structure.{Edge, Element, Graph, Transaction, Vertex}
 import org.apache.tinkerpop.gremlin.structure.util.{CloseableIterator, ElementHelper, StringFactory}
 
@@ -327,6 +329,11 @@ final class AmoebaTinkerGraph private (val db: GraphDatabase, conf: Configuratio
   override def configuration(): Configuration = conf
 
   override def features(): Graph.Features = AmoebaFeatures
+
+  /** The `g.call()` services: `amoeba.index.declare`, `amoeba.index.drop` and `amoeba.index.list` */
+  private lazy val services: ServiceRegistry = IndexServices.registry(this)
+
+  override def getServiceRegistry: ServiceRegistry = services
 
   /** Rolls back this thread's transaction and runs the opener's `onClose`. Nothing durable is shut down (crash-only),
     * and other threads' transactions are left as they are

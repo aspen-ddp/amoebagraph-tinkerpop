@@ -1,8 +1,10 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop.server
 
 import io.github.aspen_ddp.amoebagraph.{TypedId, Vertex}
-import io.github.aspen_ddp.amoebagraph_tinkerpop.BlockingAspen
-import org.apache.tinkerpop.gremlin.driver.Cluster
+import io.github.aspen_ddp.amoebagraph_tinkerpop.{AmoebaTinkerGraph, BlockingAspen}
+import io.github.aspen_ddp.amoebagraph_tinkerpop.strategy.IndexPlan
+import org.apache.tinkerpop.gremlin.structure.T
+import org.apache.tinkerpop.gremlin.driver.{Client, Cluster, RequestOptions}
 import org.apache.tinkerpop.gremlin.driver.remote.DriverRemoteConnection
 import org.apache.tinkerpop.gremlin.process.traversal.AnonymousTraversalSource.traversal
 import org.apache.tinkerpop.gremlin.tinkergraph.structure.TinkerGraph
@@ -49,6 +51,33 @@ class GremlinServiceSuite extends AnyFunSuite with Matchers with TimeLimitedTest
       finally server.stop().join()
 
       Await.result(db.getVertex(id), 30.seconds) shouldBe Some(Vertex(id, "person"))
+    finally aspen.shutdown()
+
+  test("index services work through the server, and the declared index answers has()"):
+    val aspen = BlockingAspen()
+    try
+      val db = aspen.newDatabase()
+      val graph = AmoebaTinkerGraph.open(db)
+      graph.addVertex(T.label, "person", "name", "x")
+      graph.tx().commit()
+      val port = freePort()
+      val server = GremlinService.start(graph, GremlinService.Options(port = port))
+      try
+        val cluster = Cluster.build("127.0.0.1").port(port).create()
+        try
+          val client = cluster.connect[Client]()
+          val lang = RequestOptions.build().language("gremlin-lang").addAlias("g", "g").create()
+          def submit(script: String) = client.submit(script, lang).all().get(60, java.util.concurrent.TimeUnit.SECONDS).asScala
+            .map(_.getObject.asInstanceOf[java.util.Map[String, AnyRef]]).toList
+          val declared = submit("g.call('amoeba.index.declare', ['label':'person', 'key':'name'])")
+          declared.map(_.get("key")) shouldBe List("name")
+          submit("g.call('amoeba.index.list')").map(m => (m.get("label"), m.get("key"))) shouldBe List(("person", "name"))
+          aspen.awaitIndex(db, "person", "name")
+          val before = IndexPlan.lookups.get
+          client.submit("g.V().has('person','name','x')", lang).all().get(60, java.util.concurrent.TimeUnit.SECONDS).size shouldBe 1
+          IndexPlan.lookups.get should be > before
+        finally cluster.close()
+      finally server.stop().join()
     finally aspen.shutdown()
 
   test("listens on 127.0.0.1 by default"):
