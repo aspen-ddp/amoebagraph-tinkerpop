@@ -1,5 +1,6 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop
 
+import io.github.aspen_ddp.amoebagraph.IndexedElement
 import io.github.aspen_ddp.amoebagraph.error.EdgeNotFound
 import io.github.aspen_ddp.amoebagraph_tinkerpop.codec.{IdCodec, ValueCodec}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.impl.{Blocking, WalkIterator}
@@ -44,7 +45,9 @@ final class AmoebaEdge(amoeba: AmoebaTinkerGraph, val edge: io.github.aspen_ddp.
       amoeba.wrote()
       Property.empty[V]()
     else
-      AmoebaTinkerGraph.sized(t.setEdgeProperty(edge.id, key, ValueCodec.encode(value)))
+      val encoded = ValueCodec.encode(value)
+      amoeba.checkIndexedSize(IndexedElement.Edge, edge.label, key, encoded)
+      AmoebaTinkerGraph.sized(t.setEdgeProperty(edge.id, key, encoded))
       amoeba.wrote()
       AmoebaProperty(this, key, value)
 

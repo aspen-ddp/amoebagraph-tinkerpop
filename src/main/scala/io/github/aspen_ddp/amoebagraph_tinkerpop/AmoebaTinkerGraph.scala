@@ -1,6 +1,6 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop
 
-import io.github.aspen_ddp.amoebagraph.{GraphDatabase, GraphTransaction, IndexedElement, PropertyIndex}
+import io.github.aspen_ddp.amoebagraph.{GraphDatabase, GraphTransaction, IndexState, IndexedElement, PropertyIndex}
 import io.github.aspen_ddp.amoebagraph.error.{IndexNotFound, IndexNotReady, IndexedValueTooLarge, NoSuchDatabase,
   IdTooLarge, LabelTooLarge, PropertyKeyTooLarge, PropertyValueTooLarge}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.codec.{IdCodec, ValueCodec}
@@ -246,6 +246,21 @@ final class AmoebaTinkerGraph private (val db: GraphDatabase, conf: Configuratio
             case (label, None)        => labelWalk(t, element, label)(fn)
     (walk.asInstanceOf[CloseableIterator[E]], text)
 
+  /** Refuses, as an `IllegalArgumentException`, an encoded value over the database's indexed value limit when a
+    * `Building` or `Ready` index of `element` covers (label, key). Values within the limit cost no read; the index
+    * listing is awaited, so not for the Aspen client's context
+    */
+  private[amoebagraph_tinkerpop] def checkIndexedSize(element: IndexedElement, label: String, key: String,
+      encoded: com.google.protobuf.ByteString): Unit =
+    if encoded.size() > db.config.indexedValueLimit then
+      val covered = Blocking.await(db.listIndexes()).exists: i =>
+        i.element == element && i.label == label && i.key == key &&
+          (i.state == IndexState.Building || i.state == IndexState.Ready)
+      if covered then
+        throw new IllegalArgumentException(
+          s"The value of $label.$key is ${encoded.size()} bytes encoded, over the indexed value limit of " +
+          s"${db.config.indexedValueLimit}: the key is indexed")
+
   override def addVertex(keyValues: AnyRef*): Vertex =
     ElementHelper.legalPropertyKeyValueArray(keyValues*)
     val t = gtx
@@ -263,6 +278,7 @@ final class AmoebaTinkerGraph private (val db: GraphDatabase, conf: Configuratio
     val label = ElementHelper.getLabelValue(keyValues*).orElse(Vertex.DEFAULT_LABEL)
     ElementHelper.validateLabel(label)
     val properties = AmoebaTinkerGraph.properties(keyValues)
+    properties.foreach((key, encoded) => checkIndexedSize(IndexedElement.Vertex, label, key, encoded))
     AmoebaTinkerGraph.sized(t.addVertex(gid, label, properties))
     wrote()
     AmoebaVertex(this, gid, label)

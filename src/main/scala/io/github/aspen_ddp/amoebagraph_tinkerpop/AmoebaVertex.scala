@@ -1,6 +1,6 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop
 
-import io.github.aspen_ddp.amoebagraph.{Direction as AmoebaDirection, GraphId}
+import io.github.aspen_ddp.amoebagraph.{Direction as AmoebaDirection, GraphId, IndexedElement}
 import io.github.aspen_ddp.amoebagraph.error.VertexNotFound
 import io.github.aspen_ddp.amoebagraph_tinkerpop.codec.{IdCodec, ValueCodec}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.impl.{Blocking, WalkIterator}
@@ -40,7 +40,9 @@ final class AmoebaVertex(amoeba: AmoebaTinkerGraph, val gid: GraphId, vertexLabe
       amoeba.wrote()
       VertexProperty.empty[V]()
     else
-      AmoebaTinkerGraph.sized(t.setVertexProperty(gid, key, ValueCodec.encode(value)))
+      val encoded = ValueCodec.encode(value)
+      amoeba.checkIndexedSize(IndexedElement.Vertex, vertexLabel, key, encoded)
+      AmoebaTinkerGraph.sized(t.setVertexProperty(gid, key, encoded))
       amoeba.wrote()
       AmoebaVertexProperty(this, key, value)
 
@@ -100,6 +102,7 @@ final class AmoebaVertex(amoeba: AmoebaTinkerGraph, val gid: GraphId, vertexLabe
       else
         IdCodec.generate()
     val properties = AmoebaTinkerGraph.properties(keyValues)
+    properties.foreach((key, encoded) => amoeba.checkIndexedSize(IndexedElement.Edge, label, key, encoded))
     AmoebaTinkerGraph.sized(t.addEdge(edgeId, label, gid, inGid, properties))
     amoeba.wrote()
     AmoebaEdge(amoeba, io.github.aspen_ddp.amoebagraph.Edge(edgeId, label, gid, inGid))
