@@ -465,7 +465,7 @@ database's root (`GraphDatabase.putUser`, `removeUser`, `users`; the `amoebagrap
 The `Origin` check is the same in both modes: secured, it is defence in depth, since a page cannot log in without a
 password.
 
-**The `serve` command.** `cmdline.Main` is the `amoebagraph-tinkerpop` program, on Aspen's `CommandLineProgram` as
+**The `serve` command.** `cmdline.Main` is the `amoebagraph-gremlin` program, on Aspen's `CommandLineProgram` as
 `amoebagraph` and `amoebafs` are. `serve <client-config-file> [options] <database-name>`, modelled on `amoebafs serve`:
 
 | Option | Default | |
@@ -509,7 +509,17 @@ stopped by killing it). Open: `AmoebaGraph Gremlin Server listening on <host>:<p
 certificate: <path of cert.pem>`, so a client can verify, pin or trust it. A server that cannot start (a port in use)
 prints a one-line error and exits 1. `list <client-config-file>` lists the databases, as `amoebagraph list` does.
 `Main.startServing(client, name, options)` is everything of `serve` after the client is made, which the tests run
-against the in-memory Aspen. `sbt run` forks a JVM with the flags of "Operational requirements".
+against the in-memory Aspen.
+
+**The launcher.** `amoebagraph-gremlin`, a bash script at the root of the checkout, runs `cmdline.Main` without
+paying for an sbt start on every run, modelled on AmoebaFS's `amoebafs`. It finds the checkout through any chain of
+symlinks to it, caches sbt's `runtime:fullClasspath` in `target/amoebagraph-gremlin-classpath`, and asks sbt again when
+the cache is missing, a build file (`build.sbt`, `project/build.properties`, `project/plugins.sbt`) is newer, the
+classes directory is gone (`sbt clean`), or the Aspen or AmoebaGraph jar is missing or newer than the cache (`sbt
+publishLocal`, which may change their dependencies). A failed export leaves the cache as it was. It compiles nothing,
+unless `ASPEN_COMPILE=1`. It runs `java` (`JAVA_HOME`'s, else the `PATH`'s) in the directory it was invoked from, so
+relative paths are the caller's, with the flags of "Operational requirements", choosing them by that `java`'s version,
+and exits with the program's status. `sbt run` remains, forking a JVM with the same flags.
 
 **Server limits.** A renewed certificate takes effect on restart: there is no reload. There is no authorization: every
 user has full access. Users are per database. Logins hash on 4 threads, about 40 a second.
@@ -671,6 +681,6 @@ tests never see. `MainSuite` loads YAML through Aspen to catch that.
 
 **JDK.** JDK 22 or later, as Aspen needs. The test JVM runs with `--enable-native-access=ALL-UNNAMED` (zstd-jni and
 Netty load native code) and, on JDK 23 and later, `--sun-misc-unsafe-memory-access=allow` (Scala's lazy vals), which
-silence the JDK's warnings at startup; so does the JVM `sbt run` forks for the program. The second flag exists from JDK
+silence the JDK's warnings at startup; so do the JVM `sbt run` forks for the program and the launcher's. The second flag exists from JDK
 23 only and an unknown flag stops the JVM, so `build.sbt` adds it only when the JDK sbt runs on (which the forked JVMs
 use) is 23 or later (`quietJdkFlags`). The tests' JVM also opens `java.base` packages to Gryo (see Conformance).

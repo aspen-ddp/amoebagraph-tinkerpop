@@ -1,10 +1,10 @@
 ## Project Overview
 
 amoebagraph-tinkerpop is an Apache TinkerPop 3.8 graph provider over AmoebaGraph, a graph database library on Aspen,
-written in Scala 3: an embedded implementation of TinkerPop's Structure API, and an `amoebagraph-tinkerpop serve`
-command hosting it in Gremlin Server. `docs/Design.md` describes the design as implemented. The dated specs in
-`docs/superpowers/specs/` record how each part was decided (`2026-12-10-amoebagraph-tinkerpop-design.md` first); open
-work is in `Backlog.txt`.
+written in Scala 3: an embedded implementation of TinkerPop's Structure API, and an `amoebagraph-gremlin serve`
+command hosting it in Gremlin Server (`./amoebagraph-gremlin`, a launcher script at the root, runs the program).
+`docs/Design.md` describes the design as implemented. The dated specs in `docs/superpowers/specs/` record how each part
+was decided (`2026-12-10-amoebagraph-tinkerpop-design.md` first); open work is in `Backlog.txt`.
 
 **Keep `docs/Design.md` current.** Every important design decision, and every change that affects what it describes
 (stored formats, features, limits, defaults, opt-outs, operational requirements), updates `docs/Design.md` in the same

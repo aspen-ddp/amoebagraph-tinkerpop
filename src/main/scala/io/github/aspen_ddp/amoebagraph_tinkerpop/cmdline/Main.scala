@@ -20,8 +20,8 @@ import scala.concurrent.duration.*
 import scala.util.control.NonFatal
 import scala.util.{Failure, Success}
 
-/** The `amoebagraph-tinkerpop` command line program */
-object Main extends CommandLineProgram[TinkerpopArgs]("amoebagraph-tinkerpop"):
+/** The `amoebagraph-gremlin` command line program, run by the launcher of the same name */
+object Main extends CommandLineProgram[TinkerpopArgs]("amoebagraph-gremlin"):
 
   def emptyArgs: TinkerpopArgs = TinkerpopArgs()
 

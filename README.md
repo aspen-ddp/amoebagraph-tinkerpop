@@ -6,7 +6,7 @@ amoebagraph-tinkerpop is an [Apache TinkerPop](https://tinkerpop.apache.org/) 3.
 
 - **Embedded:** TinkerPop's Structure API over an AmoebaGraph database, so a JVM application runs Gremlin traversals
   in its own process, as an Aspen client.
-- **Server:** the `amoebagraph-tinkerpop serve` command hosts a database in Gremlin Server, so applications in any
+- **Server:** the `amoebagraph-gremlin serve` command hosts a database in Gremlin Server, so applications in any
   language with a TinkerPop driver connect to it.
 
 One TinkerPop transaction commits as one AmoebaGraph transaction, so readers never see a partial change. Unsupported
@@ -95,10 +95,15 @@ amoebagraph.network-cache-dir=/var/cache/amoebagraph-tinkerpop
 
 ## Serving a database
 
-    sbt 'run serve /tmp/aspen-test/aspen-client-config.yaml social'
+    sbt compile
+    ./amoebagraph-gremlin serve /tmp/aspen-test/aspen-client-config.yaml social
 
-`sbt run` runs the program in a JVM of its own, in the checkout's directory: give paths absolute or relative to the
-checkout. Options, before the database name:
+`amoebagraph-gremlin`, at the root of the checkout, runs the program in a JVM of its own. It may be linked onto the
+`PATH` (`ln -s $PWD/amoebagraph-gremlin ~/bin/`), and paths in its arguments are relative to the directory it is run
+from. It needs `java` (JDK 22 or later) from `JAVA_HOME` or the `PATH`. Its first run asks sbt for the classpath and
+caches it in `target/`, renewed after a change to the build, `sbt clean`, or `sbt publishLocal` of Aspen or
+AmoebaGraph. It does not compile: run `sbt compile` after changing the sources, or set `ASPEN_COMPILE=1` to have it
+do so on every run. Options, before the database name:
 
 | Option | Default | |
 |---|---|---|
@@ -181,7 +186,8 @@ database.
 
 Then serve it with TLS. With a self-signed certificate, generated at the first start and reused after:
 
-    sbt 'run serve /tmp/aspen-test/aspen-client-config.yaml --host 0.0.0.0 --tls-dir /tmp/tls --tls-name db.example.com social'
+    ./amoebagraph-gremlin serve /tmp/aspen-test/aspen-client-config.yaml --host 0.0.0.0 --tls-dir /tmp/tls \
+        --tls-name db.example.com social
 
 It prints:
 
@@ -198,8 +204,8 @@ delete both files to generate a new one. Several `serve` processes on one machin
 With a certificate of your own, such as Let's Encrypt's:
 
     LE=/etc/letsencrypt/live/db.example.com
-    sbt "run serve /tmp/aspen-test/aspen-client-config.yaml --host 0.0.0.0 \
-        --tls-cert $LE/fullchain.pem --tls-key $LE/privkey.pem social"
+    ./amoebagraph-gremlin serve /tmp/aspen-test/aspen-client-config.yaml --host 0.0.0.0 \
+        --tls-cert $LE/fullchain.pem --tls-key $LE/privkey.pem social
 
 The files are read once, at start (the user running `serve` must be able to read the key): a renewed certificate
 takes effect when `serve` restarts. Let certbot restart it after each renewal, for instance with a systemd unit
