@@ -234,8 +234,9 @@ Not applied on a `GraphComputer` (not supported).
 ## Property indexes
 
 AmoebaGraph keeps declared property indexes, one per (element kind, label, key), exact in the same Aspen transaction
-that changes the data. The graph step answers `has()` lookups from them. An index lookup never changes a result: it
-only replaces a walk of a label's elements, or of every element, by a lookup of the ones that can match.
+that changes the data. The graph step answers `has()` lookups from them. An index lookup does not change a result
+(beyond the known divergences below): it only replaces a walk of a label's elements, or of every element, by a
+lookup of the ones that can match.
 
 **Probes and the superset rule.** `strategy.IndexProbe` turns the `has` containers folded into a graph step into
 probes, one per property key (a key on `T.label`, `T.id`, `T.key` or `T.value` gets none). A probe is a list of parts,
@@ -268,16 +269,31 @@ both bounds, an open range. The fewest parts break a tie, then the order of the 
 - `startingWith(prefix)`: the range of the prefix's string encoding up to the prefix followed by `0xFF`, for a prefix
   without unpaired surrogates.
 
-**The one divergence.** `TextP.startingWith` on an indexed key is answered from the index as a range. A scan would
-throw `ClassCastException` when it meets a value of that key that is not a String. So with an index an error becomes
-an answer, but the answer is never different from what a scan returns where the scan returns one.
+**Known divergences.** Otherwise a result with an index is the result without one.
+- (a) `TextP.startingWith` on an indexed key is answered from the index as a range. A scan would throw
+  `ClassCastException` when it meets a value of that key that is not a String. So with an index an error becomes an
+  answer, but the answer is never different from what a scan returns where the scan returns one.
+- (b) A traversal that writes, during its own iteration, to elements or keys its `has()` step reads may get a
+  different result with an index than without one, but never duplicates. Each label's lookup, and each part's, sees
+  the transaction's writes as they are when it starts, so a step naming no label sees elements of later labels that
+  the traversal itself created (`g.V().has('status','new').addV('robot').property('status','new')` counts the new
+  robots too, where the full walk does not), and an element moved into a range ahead of the walk is found by a label
+  walk but missed by a lookup (TinkerGraph's index behaves the same). An element moved from one part of a probe into
+  a later part is found again by the later part's lookup; the step remembers the ids a label's lookups yielded when
+  its probe has several parts, and skips repeats (an element has one label, so labels cannot repeat each other).
 
 **The key choice and planning.** A step plans per label, at run time (an index may be declared or dropped between runs;
-`explain()` and `toString` are unchanged). The labels are those of `hasLabel`/`T.label` `eq` or `within` in the step.
+`explain()` and `toString` are unchanged). The labels are those of the first `hasLabel`/`T.label` `eq`-or-`within`
+container in the step, as in "Label walks".
 For each, `strategy.IndexPlan.choose` takes the best-ranked probe whose key has a Ready index of the step's element
 kind on that label, and the label's elements come from its lookups, one part after another. A label with no usable
 probe is walked. Only Ready indexes are used: one Building would miss elements. The definitions are read
-(`GraphDatabase.listIndexes`) only when the containers give some probe.
+(`GraphDatabase.listIndexes`) only when the containers give some probe. If that read fails (any non-fatal error, such
+as the upstream "index catalog has no generation", Backlog.txt), the step plans as if no index were Ready: it walks,
+logs a warning naming the error, and its profile text says so (below).
+
+Cost: `eq` on a number probes up to 8 parts, one per stored numeric type, and each part is its own lookup, so a
+`within()` of N numbers is about 8N lookups.
 
 With no label in the step, the labels are listed through AmoebaGraph's `foreachVertexLabel` and `foreachEdgeLabel`
 (public for this use), filtered by the step's other containers on `T.label`, and each is planned as above. The listing
@@ -293,7 +309,9 @@ do. The iterator stays lazy, closes on `limit()` and reset, and clones as in "Re
 
 **Profile.** A profiled step carries the plan it ran as the annotation `amoebagraph` of its metrics: per label, either
 `person: index email (eq, 2 parts)` (the kind is `eq`, `range` or `open-range`) or `person: label walk`, joined with
-`; `, or `full walk`. A fallback adds `, fell back to label walk` to its label's text.
+`; `, or `full walk`. A fallback adds `, fell back to label walk` to its label's text. When the index definitions
+could not be read, the walk's text is prefixed `index definitions unreadable; `: `index definitions unreadable; full
+walk`, or `index definitions unreadable; person: label walk; robot: label walk`.
 
 **Errors.** `UniqueConstraintViolation` and `IndexedValueRefused` are `TransactionException`s in the root package,
 each with the label and the key (AmoebaGraph's error, which does not name the element kind, is the cause).
@@ -308,7 +326,9 @@ each with the label and the key (AmoebaGraph's error, which does not name the el
 embedded and over Gremlin Server (`g.call(...)` is gremlin-lang): `amoeba.index.declare(label, key, unique, element)`,
 `amoeba.index.drop(label, key, element)` and `amoeba.index.list()`. `element` is `'vertex'` (default) or `'edge'`.
 Each yields maps of `element`, `label`, `key`, `unique`, `state` (`Building`, `Ready` or `Failed`), `reason` (Failed
-only) and `indexed` (Building only). Each runs outside the calling thread's transaction. They reject parameter keys
+only) and `indexed` (Building only). `amoeba.index.declare` yields the index as listed right after the call (it may
+already be Ready); `amoeba.index.drop` yields the index as listed just before the drop, and no row if it was not
+listed then (never declared, or dropped concurrently). Each runs outside the calling thread's transaction. They reject parameter keys
 they do not know, so a misspelled `unique` is an error, not a plain index. They are open to every connected client, as
 the rest of the server is (no authorization): any user who can log in can declare or drop an index (Backlog.txt,
 "Authorization of index management").

@@ -147,7 +147,7 @@ Result order is unspecified, as today.
 ### 4. `profile()` and `explain()`
 
 `AmoebaGraphStep` implements TinkerPop's `Profiling` and annotates its metrics with the plan actually run, per label,
-e.g. `person: index email (eq, 2 probes); robot: label walk`, or `full walk`. `explain()` and `toString` are unchanged:
+e.g. `person: index email (eq, 2 parts); robot: label walk`, or `full walk`. `explain()` and `toString` are unchanged:
 under approach A the choice is made at run time.
 
 ### 5. Errors

@@ -158,6 +158,10 @@ final class AmoebaTinkerGraph private (val db: GraphDatabase, conf: Configuratio
   /** Marks this thread's transaction as writing, so its commit commits */
   private[amoebagraph_tinkerpop] def wrote(): Unit = transaction.wrote()
 
+  /** The index definitions a graph step plans by: the database's listing. A seam for tests, to fail the read */
+  @volatile private[amoebagraph_tinkerpop] var planningIndexes: () => Future[Vector[PropertyIndex]] =
+    () => db.listIndexes()
+
   /** The vertices with any of the labels, by AmoebaGraph's label trees, one label after another */
   private[amoebagraph_tinkerpop] def verticesWithLabels(labels: Set[String]): CloseableIterator[Vertex] =
     val t = gtx
@@ -206,7 +210,8 @@ final class AmoebaTinkerGraph private (val db: GraphDatabase, conf: Configuratio
     * `IndexedValueTooLarge` before they yielded anything are replaced by its walk; an index gone after they yielded
     * fails the walk with an `IllegalStateException` naming it, as the walk would repeat elements; a lookup failing
     * `IndexedValueTooLarge` after it yielded fails with that error, which the commit would also fail with. A probe of
-    * no parts yields nothing for its label
+    * no parts yields nothing for its label. A probe of several parts yields each element once, though the consumer
+    * moves it from one part to a later one between them
     */
   private[amoebagraph_tinkerpop] def planned[E <: Element](element: IndexedElement, labels: Vector[String],
       probes: Vector[Probe], ready: Vector[PropertyIndex],
@@ -226,9 +231,20 @@ final class AmoebaTinkerGraph private (val db: GraphDatabase, conf: Configuratio
     def indexed(label: String, probe: Probe, fn: Element => Future[Unit]): Future[Unit] =
       // Set before the element is handed over; read once the label's lookups have failed
       val yielded = new java.util.concurrent.atomic.AtomicBoolean(false)
+      // Each part's lookup re-expands the transaction's writes, so an element a consumer moved from an earlier part
+      // into a later one is found again: with several parts, the ids handed over, to skip repeats. An element has one
+      // label, so other labels cannot repeat it
+      val seen =
+        if probe.parts.size > 1 then
+          Some(java.util.concurrent.ConcurrentHashMap.newKeySet[AnyRef]())
+        else
+          None
       val handing: Element => Future[Unit] = e =>
-        yielded.set(true)
-        fn(e)
+        if seen.forall(_.add(e.id())) then
+          yielded.set(true)
+          fn(e)
+        else
+          Future.unit
       probe.parts.foldLeft(Future.unit): (looked, part) =>
         looked.flatMap: _ =>
           try lookup(t, element, label, probe.key, part)(handing)

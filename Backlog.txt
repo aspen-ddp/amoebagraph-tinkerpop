@@ -18,6 +18,14 @@ Index use: a cache of definitions and labels
   the reads; it must never serve a dropped index without the mid-lookup fallback (which already exists) and must keep
   results exact. Not needed yet.
 
+Index use: several parts and labels in one lookup
+  AmoebaTinkerGraph.planned; AmoebaGraph's GraphTransaction lookups
+  Each probe part, and each label, is its own AmoebaGraph lookup, which re-expands the transaction's buffered writes
+  when it starts. A lookup taking several parts (and labels) in one call, with a single expansion of the
+  transaction's writes, would remove the mid-traversal-label case of divergence (b) in docs/Design.md "Property
+  indexes" (a traversal writing during its own iteration) and batch the per-part catalog reads. The per-label id set
+  that keeps multi-part probes free of duplicates would then be unneeded.
+
 Upstream: "the index catalog has no generation"
   AmoebaIndexedFeatureTest; Aspen's KV read restoration, AmoebaGraph's catalog
   Rarely (about 1 in 400 setups of 24 indexes) db.listIndexes() throws "the index catalog has no generation", while
@@ -25,7 +33,7 @@ Upstream: "the index catalog has no generation"
   .superpowers/sdd/2026-12-11-property-index-use/task-8-report.md, appendix) makes a new BlockingAspen database per
   round, declares the 24 AmoebaIndexedWorld.EmptyGraphIndexes, and awaits each Ready; 400 rounds take about 4.5 minutes
   and fail a few times. Suspected: Aspen's KV read restoration under concurrent catalog rewrites and guards. The same
-  read backs planning, so a user traversal could hit it. Turn the indexed runner on by default once fixed.
+  read backs planning: a step whose read fails plans walks (logging a warning), so a traversal does not fail on it. Turn the indexed runner on by default once fixed.
 
 Upstream: a stuck transaction in TestNetwork
   AmoebaIndexedFeatureTest; Aspen's TestNetwork

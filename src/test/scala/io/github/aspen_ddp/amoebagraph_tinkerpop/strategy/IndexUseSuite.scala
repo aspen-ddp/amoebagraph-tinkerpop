@@ -330,7 +330,7 @@ class IndexUseSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll wit
     IndexPlan.lookups.get - before shouldBe 1
     annotation(g.V().has("name", "marko")) shouldBe "person: index name (eq, 1 parts); robot: label walk"
     same(_.V().has("age", P.gt(Integer.valueOf(40))))
-        same(_.V().has("name", P.within()), nonEmpty = false)
+    same(_.V().has("name", P.within()), nonEmpty = false) shouldBe empty
     annotation(g.V().has("name", P.within())) shouldBe "person: index name (eq, 0 parts); robot: label walk"
     same(_.V().has("name", P.within("marko", "r3")))
     same(_.E().has("since", Integer.valueOf(2010))).keySet shouldBe Set("k10", "k30", "k50")
@@ -377,3 +377,62 @@ class IndexUseSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll wit
     annotation(g.E().has("knows", "since", P.between(Integer.valueOf(1), Integer.valueOf(2)))) shouldBe
       "knows: index since (range, 8 parts)"
     annotation(g.V().has("person", "name", P.within())) shouldBe "person: index name (eq, 0 parts)"
+
+
+  /** 3 `person`s `n<i>` of status `new`, 2 `p<i>` of status `pending`, all with Byte ages, and a `robot` `r0` of status
+    * `new`; indexes on person.status and person.age
+    */
+  private lazy val moving: AmoebaTinkerGraph =
+    val db = aspen.newDatabase()
+    val moving = AmoebaTinkerGraph.open(db)
+    for i <- 0 until 3 do
+      moving.addVertex(T.id, s"n$i", T.label, "person", "status", "new", "age", java.lang.Byte.valueOf((20 + i).toByte))
+    for i <- 0 until 2 do
+      moving.addVertex(T.id, s"p$i", T.label, "person", "status", "pending", "age",
+        java.lang.Byte.valueOf((30 + i).toByte))
+    moving.addVertex(T.id, "r0", T.label, "robot", "status", "new")
+    moving.tx().commit()
+    declare(db, "person", "status")
+    declare(db, "person", "age")
+    aspen.awaitIndex(db, "person", "status")
+    aspen.awaitIndex(db, "person", "age")
+    moving
+
+  /** The writing traversal yields, in an open transaction, each element once, and what the scan yields */
+  private def yieldsOnce(make: GraphTraversalSource => Traversal[?, AnyRef]): Unit =
+    def run(source: GraphTraversalSource): List[AnyRef] =
+      try make(source).toList.asScala.toList
+      finally moving.tx().rollback()
+    val indexed = run(moving.traversal())
+    val scanned = run(without(moving.traversal()))
+    indexed.distinct shouldBe indexed
+    indexed.sortBy(_.toString) shouldBe scanned.sortBy(_.toString)
+
+  test("a within() lookup yields an element moved into a later part once"):
+    annotation(moving.traversal().V().has("person", "status", P.within("new", "pending"))) shouldBe
+      "person: index status (eq, 2 parts)"
+    yieldsOnce(_.V().has("person", "status", P.within("new", "pending")).property("status", "pending").id())
+    // Unlabelled: the indexed label deduplicates, the walked one is unaffected
+    yieldsOnce(_.V().has("status", P.within("new", "pending")).property("status", "pending").id())
+
+  test("a numeric lookup yields an element moved into a later type's part once"):
+    annotation(moving.traversal().V().has("person", "age", P.gte(Integer.valueOf(20)))) shouldBe
+      "person: index age (open-range, 8 parts)"
+    // Byte-stored ages move to the Integer part, probed after the Byte one
+    yieldsOnce(_.V().has("person", "age", P.gte(Integer.valueOf(20))).property("age", Integer.valueOf(100)).id())
+
+  test("unreadable index definitions plan walks"):
+    val g = moving.traversal()
+    moving.planningIndexes = () => scala.concurrent.Future.failed(new RuntimeException("no generation"))
+    try
+      val before = IndexPlan.lookups.get
+      same(_.V().has("person", "status", "new"), g).keySet shouldBe Set("n0", "n1", "n2")
+      same(_.V().has("status", "new"), g).keySet shouldBe Set("n0", "n1", "n2", "r0")
+      same(_.V().hasLabel("person", "robot").has("status", "new"), g).size shouldBe 4
+      IndexPlan.lookups.get shouldBe before
+      annotation(g.V().has("person", "status", "new")) shouldBe "index definitions unreadable; person: label walk"
+      annotation(g.V().hasLabel("person", "robot").has("status", "new")) shouldBe
+        "index definitions unreadable; person: label walk; robot: label walk"
+      annotation(g.V().has("status", "new")) shouldBe "index definitions unreadable; full walk"
+    finally moving.planningIndexes = () => moving.db.listIndexes()
+    annotation(g.V().has("person", "status", "new")) shouldBe "person: index status (eq, 1 parts)"
