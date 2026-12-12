@@ -1,10 +1,11 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop
 
-import io.github.aspen_ddp.amoebagraph.{GraphDatabase, GraphTransaction}
-import io.github.aspen_ddp.amoebagraph.error.{NoSuchDatabase, IdTooLarge, LabelTooLarge, PropertyKeyTooLarge, PropertyValueTooLarge}
+import io.github.aspen_ddp.amoebagraph.{GraphDatabase, GraphTransaction, IndexedElement, PropertyIndex}
+import io.github.aspen_ddp.amoebagraph.error.{IndexNotFound, IndexNotReady, IndexedValueTooLarge, NoSuchDatabase,
+  IdTooLarge, LabelTooLarge, PropertyKeyTooLarge, PropertyValueTooLarge}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.codec.{IdCodec, ValueCodec}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.impl.{Blocking, WalkIterator}
-import io.github.aspen_ddp.amoebagraph_tinkerpop.strategy.AmoebaGraphStepStrategy
+import io.github.aspen_ddp.amoebagraph_tinkerpop.strategy.{AmoebaGraphStepStrategy, IndexPlan, Probe, ProbePart}
 import io.github.aspen_ddp.aspen.cmdline.ClientSession
 import org.apache.commons.configuration2.{BaseConfiguration, Configuration}
 import org.apache.tinkerpop.gremlin.process.computer.GraphComputer
@@ -160,8 +161,68 @@ final class AmoebaTinkerGraph private (val db: GraphDatabase, conf: Configuratio
     val t = gtx
     WalkIterator[Vertex]: fn =>
       labels.toList.foldLeft(Future.unit): (walked, label) =>
-        walked.flatMap(_ => t.foreachVertexWithLabel(label)(v => fn(AmoebaVertex(this, v.id, v.label))))(
+        walked.flatMap(_ => labelWalk(t, IndexedElement.Vertex, label)(v => fn(v.asInstanceOf[Vertex])))(
           using ExecutionContext.parasitic)
+
+  /** The walk of `label`'s vertices or edges in `t` */
+  private def labelWalk(t: GraphTransaction, element: IndexedElement, label: String)
+                       (fn: Element => Future[Unit]): Future[Unit] =
+    element match
+      case IndexedElement.Vertex => t.foreachVertexWithLabel(label)(v => fn(AmoebaVertex(this, v.id, v.label)))
+      case IndexedElement.Edge   => t.foreachEdgeWithLabel(label)(e => fn(AmoebaEdge(this, e)))
+
+  /** The lookup of one probe part in `t`'s index of `label`'s vertices or edges on `key` */
+  private def lookup(t: GraphTransaction, element: IndexedElement, label: String, key: String, part: ProbePart)
+                    (fn: Element => Future[Unit]): Future[Unit] =
+    IndexPlan.lookups.incrementAndGet()
+    (element, part) match
+      case (IndexedElement.Vertex, ProbePart.Exact(value)) =>
+        t.foreachVertexWithValue(label, key, value)(v => fn(AmoebaVertex(this, v.id, v.label)))
+      case (IndexedElement.Vertex, ProbePart.Range(from, to)) =>
+        t.foreachVertexInRange(label, key, from, to)(v => fn(AmoebaVertex(this, v.id, v.label)))
+      case (IndexedElement.Edge, ProbePart.Exact(value)) =>
+        t.foreachEdgeWithValue(label, key, value)(e => fn(AmoebaEdge(this, e)))
+      case (IndexedElement.Edge, ProbePart.Range(from, to)) =>
+        t.foreachEdgeInRange(label, key, from, to)(e => fn(AmoebaEdge(this, e)))
+
+  /** The vertices or edges of the labels, one label after another, each from its chosen index (`IndexPlan.choose`)
+    * or by its walk; with the plan's profile text. A label's lookups failing `IndexNotFound`, `IndexNotReady` or
+    * `IndexedValueTooLarge` before they yielded anything are replaced by its walk; an index gone after they yielded
+    * fails the walk with an `IllegalStateException` naming it, as the walk would repeat elements; a lookup failing
+    * `IndexedValueTooLarge` after it yielded fails with that error, which the commit would also fail with. A probe of
+    * no parts yields nothing for its label
+    */
+  private[amoebagraph_tinkerpop] def planned[E <: Element](element: IndexedElement, labels: Vector[String],
+      probes: Vector[Probe], ready: Vector[PropertyIndex]): (CloseableIterator[E], String) =
+    val t = gtx
+    val plans = labels.map(label => label -> IndexPlan.choose(probes, ready, element, label).map(_._1))
+    val text = plans.map:
+      case (label, Some(p)) => s"$label: index ${p.key} (${IndexPlan.kindName(p.kind)}, ${p.parts.size} parts)"
+      case (label, None)    => s"$label: label walk"
+    .mkString("; ")
+    given ExecutionContext = ExecutionContext.parasitic
+    def indexed(label: String, probe: Probe, fn: Element => Future[Unit]): Future[Unit] =
+      // Set before the element is handed over; read once the label's lookups have failed
+      val yielded = new java.util.concurrent.atomic.AtomicBoolean(false)
+      val handing: Element => Future[Unit] = e =>
+        yielded.set(true)
+        fn(e)
+      probe.parts.foldLeft(Future.unit): (looked, part) =>
+        looked.flatMap: _ =>
+          try lookup(t, element, label, probe.key, part)(handing)
+          catch case scala.util.control.NonFatal(e) => Future.failed(e)
+      .recoverWith:
+        case _: (IndexNotFound | IndexNotReady | IndexedValueTooLarge) if !yielded.get =>
+          labelWalk(t, element, label)(fn)
+        case e: (IndexNotFound | IndexNotReady) =>
+          Future.failed(new IllegalStateException(s"The index on $label.${probe.key} was dropped during a lookup", e))
+    val walk = WalkIterator[Element]: fn =>
+      plans.foldLeft(Future.unit): (walked, plan) =>
+        walked.flatMap: _ =>
+          plan match
+            case (label, Some(probe)) => indexed(label, probe, fn)
+            case (label, None)        => labelWalk(t, element, label)(fn)
+    (walk.asInstanceOf[CloseableIterator[E]], text)
 
   override def addVertex(keyValues: AnyRef*): Vertex =
     ElementHelper.legalPropertyKeyValueArray(keyValues*)
@@ -202,7 +263,7 @@ final class AmoebaTinkerGraph private (val db: GraphDatabase, conf: Configuratio
     val t = gtx
     WalkIterator[Edge]: fn =>
       labels.toList.foldLeft(Future.unit): (walked, label) =>
-        walked.flatMap(_ => t.foreachEdgeWithLabel(label)(e => fn(AmoebaEdge(this, e))))(
+        walked.flatMap(_ => labelWalk(t, IndexedElement.Edge, label)(e => fn(e.asInstanceOf[Edge])))(
           using ExecutionContext.parasitic)
 
   /** As `vertices`: no ids, every edge; ids (values or edges), each that exists, in order */

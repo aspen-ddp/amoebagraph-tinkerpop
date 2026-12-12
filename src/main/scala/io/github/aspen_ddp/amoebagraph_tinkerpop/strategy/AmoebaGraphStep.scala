@@ -1,12 +1,14 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop.strategy
 
+import io.github.aspen_ddp.amoebagraph.{IndexState, IndexedElement}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.AmoebaTinkerGraph
+import io.github.aspen_ddp.amoebagraph_tinkerpop.impl.Blocking
 import org.apache.tinkerpop.gremlin.process.traversal.Compare
 import org.apache.tinkerpop.gremlin.process.traversal.Contains
-import org.apache.tinkerpop.gremlin.process.traversal.step.HasContainerHolder
+import org.apache.tinkerpop.gremlin.process.traversal.step.{HasContainerHolder, Profiling}
 import org.apache.tinkerpop.gremlin.process.traversal.step.map.{GraphStep, GraphStepContract}
 import org.apache.tinkerpop.gremlin.process.traversal.step.util.HasContainer
-import org.apache.tinkerpop.gremlin.process.traversal.util.AndP
+import org.apache.tinkerpop.gremlin.process.traversal.util.{AndP, MutableMetrics}
 import org.apache.tinkerpop.gremlin.structure.{Element, T, Vertex}
 import org.apache.tinkerpop.gremlin.structure.util.{CloseableIterator, StringFactory}
 
@@ -15,15 +17,17 @@ import scala.jdk.CollectionConverters.*
 /** A graph step (`g.V()`, `g.E()`) with the `has` steps that followed it folded in, as TinkerGraph's `TinkerGraphStep`.
   *
   * Its iterator: with ids, the elements of those ids; else, if a folded container is on `T.label` with `eq` or
-  * `within`, the label walks of its labels, one after another; else the full walk. Every folded container still
-  * filters what the iterator yields. The iterator is a lazy `CloseableIterator` over the walk, so a traversal that
-  * stops early (`limit()`) ends the walk: closing the step closes it, and a step reset or re-run closes the one before.
-  * A clone owns its own walk and never closes the original's
+  * `within`, its labels one after another, each from a Ready property index on a key the containers probe
+  * (`IndexProbe`, `IndexPlan`) or by its label walk; else the full walk. Every folded container still filters what the
+  * iterator yields. Profiled, its metrics carry the plan run as annotation `amoebagraph`. The iterator is a lazy
+  * `CloseableIterator` over the walk, so a traversal that stops early (`limit()`) ends the walk: closing the step
+  * closes it, and a step reset or re-run closes the one before. A clone owns its own walk and never closes the
+  * original's
   */
 final class AmoebaGraphStep[S, E <: Element](original: GraphStepContract[S, E])
   extends GraphStep[S, E](original.getTraversal, original.getReturnClass, original.isStartStep,
     Option(original.getIds).getOrElse(Array.empty[AnyRef])*)
-  with HasContainerHolder[S, E] with AutoCloseable:
+  with HasContainerHolder[S, E] with Profiling with AutoCloseable:
 
   if original.getIds == null then
     ids = null
@@ -36,15 +40,27 @@ final class AmoebaGraphStep[S, E <: Element](original: GraphStepContract[S, E])
   // The step that supplied `current`. A copy made by `clone` starts with the original's `current` and `owner` (a
   // field-wise copy, then its `reset`), and must not close the original's live walk
   private var owner: AmoebaGraphStep[S, E] = this
+  // Set when the traversal is profiled
+  private var metrics: MutableMetrics | Null = null
 
   setIteratorSupplier(() => supply())
 
   /** The labels whose walks the iterator takes, or None for the ids or the full walk */
-  private[amoebagraph_tinkerpop] def labelWalk: Option[Set[String]] =
+  private[amoebagraph_tinkerpop] def labelWalk: Option[Set[String]] = walkedLabels.map(_.toSet)
+
+  /** `labelWalk`'s labels, in the container's order */
+  private def walkedLabels: Option[Vector[String]] =
     if ids == null || ids.nonEmpty then
       None
     else
       hasContainers.asScala.iterator.filter(_.getKey == T.label.getAccessor).flatMap(AmoebaGraphStep.labels).nextOption()
+
+  override def setMetrics(metrics: MutableMetrics): Unit = this.metrics = metrics
+
+  private def annotate(text: String): Unit =
+    val m = metrics
+    if m != null then
+      m.setAnnotation("amoebagraph", text)
 
   private def supply(): java.util.Iterator[E] =
     closeCurrent()
@@ -56,15 +72,38 @@ final class AmoebaGraphStep[S, E <: Element](original: GraphStepContract[S, E])
       else if ids.nonEmpty then
         if vertices then graph.vertices(ids*) else graph.edges(ids*)
       else
-        labelWalk match
+        walkedLabels match
           case Some(labels) =>
-            if vertices then graph.verticesWithLabels(labels) else graph.edgesWithLabels(labels)
+            planned(graph, labels, vertices).getOrElse:
+              annotate(labels.map(l => s"$l: label walk").mkString("; "))
+              if vertices then graph.verticesWithLabels(labels.toSet) else graph.edgesWithLabels(labels.toSet)
           case None =>
+            annotate("full walk")
             if vertices then graph.vertices() else graph.edges()
     val filtered = new AmoebaGraphStep.Filtered[E](elements.asInstanceOf[java.util.Iterator[E]],
       HasContainer.testAll(_, hasContainers))
     current = filtered
     filtered
+
+  /** The labels' elements from their indexes, where some probed key has a Ready index of the step's element kind on
+    * one of them; else None. Reads the index definitions only when the containers give probes
+    */
+  private def planned(graph: AmoebaTinkerGraph, labels: Vector[String],
+                      vertices: Boolean): Option[java.util.Iterator[? <: Element]] =
+    val probes = IndexProbe.probes(hasContainers.asScala.toSeq)
+    if probes.isEmpty then
+      None
+    else
+      val element = if vertices then IndexedElement.Vertex else IndexedElement.Edge
+      val ready = Blocking.await(graph.db.listIndexes())
+        .filter(i => i.element == element && i.state == IndexState.Ready)
+      val keys = probes.map(_.key).toSet
+      if !ready.exists(i => labels.contains(i.label) && keys.contains(i.key)) then
+        None
+      else
+        val (elements, text) = graph.planned[Element](element, labels, probes, ready)
+        annotate(text)
+        Some(elements)
 
   private def closeCurrent(): Unit =
     val c = current
@@ -116,12 +155,12 @@ final class AmoebaGraphStep[S, E <: Element](original: GraphStepContract[S, E])
 object AmoebaGraphStep:
 
   /** The labels a container on `T.label` admits, if it is an `eq` of a label or a `within` of labels */
-  private def labels(c: HasContainer): Option[Set[String]] =
+  private def labels(c: HasContainer): Option[Vector[String]] =
     val p = c.getPredicate
     (p.getBiPredicate, p.getValue) match
-      case (Compare.eq, label: String) => Some(Set(label))
+      case (Compare.eq, label: String) => Some(Vector(label))
       case (Contains.within, labels: java.util.Collection[?]) if labels.asScala.forall(_.isInstanceOf[String]) =>
-        Some(labels.asScala.map(_.asInstanceOf[String]).toSet)
+        Some(labels.asScala.map(_.asInstanceOf[String]).toVector.distinct)
       case _ => None
 
   /** The elements of `underlying` that pass `test`, closing `underlying` when closed */
