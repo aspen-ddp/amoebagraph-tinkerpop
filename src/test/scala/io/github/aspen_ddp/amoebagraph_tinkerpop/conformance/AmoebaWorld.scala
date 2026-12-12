@@ -21,18 +21,29 @@ import scala.collection.concurrent.TrieMap
   *
   * Each toy graph is a database of `BlockingAspen.shared`, loaded once per JVM through `AmoebaGraphProvider.load`, which
   * the scenarios only read. An empty graph is a new database for each scenario. Guice makes one world per scenario, so
-  * the loaded graphs are kept in the companion.
+  * the loaded graphs are kept in a companion's map (`toyGraphs`). A subclass prepares the graphs further through
+  * `toyGraphLoaded` and `emptyGraphCreated`, and keeps its toy graphs in a map of its own.
   */
 class AmoebaWorld extends World:
   private var empty: Option[AmoebaTinkerGraph] = None
+
+  /** The toy graphs of this world's scenarios, loaded once per JVM */
+  protected def toyGraphs: TrieMap[GraphData, AmoebaTinkerGraph] = AmoebaWorld.graphs
+
+  /** Called once on a toy graph just loaded, before any scenario reads it */
+  protected def toyGraphLoaded(graph: AmoebaTinkerGraph): Unit = ()
+
+  /** Called on a scenario's empty graph just created, before the scenario writes it */
+  protected def emptyGraphCreated(graph: AmoebaTinkerGraph): Unit = ()
 
   override def getGraphTraversalSource(graphData: GraphData): GraphTraversalSource =
     if graphData == null then
       val graph = AmoebaTinkerGraph.open(BlockingAspen.shared.newDatabase(), new BaseConfiguration)
       empty = Some(graph)
+      emptyGraphCreated(graph)
       graph.traversal()
     else
-      AmoebaWorld.loaded(graphData).traversal()
+      AmoebaWorld.loaded(toyGraphs, graphData, toyGraphLoaded).traversal()
 
   override def beforeEachScenario(scenario: Scenario): Unit =
     AmoebaWorld.Skipped.get(scenario.getName).foreach: reason =>
@@ -42,7 +53,7 @@ class AmoebaWorld extends World:
     * graph's
     */
   override def afterEachScenario(): Unit =
-    AmoebaWorld.graphs.values.foreach(g => if g.tx().isOpen then g.tx().rollback())
+    toyGraphs.values.foreach(g => if g.tx().isOpen then g.tx().rollback())
     empty.foreach(_.close())
     empty = None
 
@@ -75,10 +86,12 @@ object AmoebaWorld:
   private val provider = new AmoebaGraphProvider
   private val graphs = TrieMap.empty[GraphData, AmoebaTinkerGraph]
 
-  private def loaded(data: GraphData): AmoebaTinkerGraph = synchronized:
+  private def loaded(graphs: TrieMap[GraphData, AmoebaTinkerGraph], data: GraphData,
+                     prepare: AmoebaTinkerGraph => Unit): AmoebaTinkerGraph = synchronized:
     graphs.getOrElseUpdate(data, {
       val graph = AmoebaTinkerGraph.open(BlockingAspen.shared.newDatabase(), new BaseConfiguration)
       provider.load(graph, data)
+      prepare(graph)
       graph
     })
 
