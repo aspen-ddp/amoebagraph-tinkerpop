@@ -29,10 +29,9 @@ Index use: several parts and labels in one lookup
 Upstream: "the index catalog has no generation"
   AmoebaIndexedFeatureTest; Aspen's KV read restoration, AmoebaGraph's catalog
   Rarely (about 1 in 400 setups of 24 indexes) db.listIndexes() throws "the index catalog has no generation", while
-  indexes are declared and built. Reproduced without TinkerPop: a scratch suite (not committed; its code is in
-  .superpowers/sdd/2026-12-11-property-index-use/task-8-report.md, appendix) makes a new BlockingAspen database per
-  round, declares the 24 AmoebaIndexedWorld.EmptyGraphIndexes, and awaits each Ready; 400 rounds take about 4.5 minutes
-  and fail a few times. Suspected: Aspen's KV read restoration under concurrent catalog rewrites and guards. The same
+  indexes are declared and built. Reproduced without TinkerPop by a ScalaTest suite looping: db =
+  BlockingAspen.shared.newDatabase(); declareIndex(l, k, false, e) for each of AmoebaIndexedWorld.EmptyGraphIndexes;
+  then BlockingAspen.shared.awaitIndex(db, l, k, e) for each. 400 rounds take about 4.5 minutes and fail about once. Suspected: Aspen's KV read restoration under concurrent catalog rewrites and guards. The same
   read backs planning: a step whose read fails plans walks (logging a warning), so a traversal does not fail on it. Turn the indexed runner on by default once fixed.
 
 Upstream: a stuck transaction in TestNetwork
