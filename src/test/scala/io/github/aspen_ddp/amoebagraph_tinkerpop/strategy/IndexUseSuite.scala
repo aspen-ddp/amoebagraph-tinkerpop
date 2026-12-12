@@ -106,7 +106,9 @@ class IndexUseSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll wit
 
   /** The traversal yields what it yields without the strategy, and something */
   private def same(make: GraphTraversalSource => Traversal[?, ? <: Element], source: GraphTraversalSource = g,
-                   nonEmpty: Boolean = true): Map[AnyRef, Int] =
+                   nonEmpty: Boolean = true, indexed: Boolean = false): Map[AnyRef, Int] =
+    if indexed then
+      answeredByIndex(make(source))
     val found = ids(make(source))
     found shouldBe ids(make(without(source)))
     if nonEmpty then
@@ -120,11 +122,24 @@ class IndexUseSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll wit
       fail(s"No graph step in $metrics"))
     step.getAnnotation("amoebagraph")
 
+  /** Runs the profiled traversal: every label of its plan was answered by an index, none fell back to its walk, and
+    * the lookups started are the plan's parts
+    */
+  private def answeredByIndex(t: Traversal[?, ?]): Unit =
+    val before = IndexPlan.lookups.get
+    val text = annotation(t).toString
+    text should not include "label walk"
+    text should not include "fell back"
+    text should not include "full walk"
+    text should include("index ")
+    val parts = "(\\d+) parts".r.findAllMatchIn(text).map(_.group(1).toInt).sum
+    IndexPlan.lookups.get - before shouldBe parts
+
   test("equality and within lookups answer from the index"):
     val before = IndexPlan.lookups.get
-    same(_.V().has("person", "name", "marko")).keySet shouldBe Set("p0", "p50", "p100", "p150")
-    same(_.V().has("person", "age", P.within(Integer.valueOf(29), java.lang.Long.valueOf(30L)))).size shouldBe 16
-    same(_.V().has("person", "email", "p7@example.org")).keySet shouldBe Set("p7")
+    same(_.V().has("person", "name", "marko"), indexed = true).keySet shouldBe Set("p0", "p50", "p100", "p150")
+    same(_.V().has("person", "age", P.within(Integer.valueOf(29), java.lang.Long.valueOf(30L))), indexed = true).size shouldBe 16
+    same(_.V().has("person", "email", "p7@example.org"), indexed = true).keySet shouldBe Set("p7")
     IndexPlan.lookups.get should be > before
 
   test("numeric lookups match every numeric type"):
@@ -133,30 +148,33 @@ class IndexUseSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll wit
       BigInteger.valueOf(29), JBigDecimal.valueOf(29), new JBigDecimal("29.000"))
     for x <- nines do
       withClue(s"${x.getClass.getSimpleName} $x: "):
-        same(_.V().has("person", "age", x)).size shouldBe 8
+        same(_.V().has("person", "age", x), indexed = true).size shouldBe 8
     val between = same(_.V().has("person", "age", P.between(java.lang.Double.valueOf(28.5d),
-      java.lang.Long.valueOf(30L))))
+      java.lang.Long.valueOf(30L))), indexed = true)
     between.size shouldBe 9
     between.keySet should contain("p-half")
-    same(_.V().has("person", "age", P.gt(java.lang.Float.valueOf(43.5f)))).size shouldBe 8
-    same(_.V().has("person", "age", P.lte(BigInteger.valueOf(20)))).size shouldBe 8
+    same(_.V().has("person", "age", P.gt(java.lang.Float.valueOf(43.5f))), indexed = true).size shouldBe 8
+    same(_.V().has("person", "age", P.lte(BigInteger.valueOf(20))), indexed = true).size shouldBe 8
 
   test("string ranges follow compareTo"):
     val bounds = Vector("m", "a", "ü", "日", "😀", "", "￯", "m", "a\ud83d",
       "퟿")
+    // A lone surrogate has no UTF-8 encoding: no probe, the label is walked
+    def indexable(b: String): Boolean = !b.codePoints.toArray.exists(c => c >= 0xD800 && c <= 0xDFFF)
     for b <- bounds do
       withClue(s"bound ${b.codePoints.toArray.map(Integer.toHexString).mkString(" ")}: "):
-        same(_.V().has("person", "nick", P.gt(b)), nonEmpty = false)
-        same(_.V().has("person", "nick", P.lt(b)), nonEmpty = false)
-        same(_.V().has("person", "nick", TextP.startingWith(b)), nonEmpty = false)
+        same(_.V().has("person", "nick", P.gt(b)), nonEmpty = false, indexed = indexable(b))
+        same(_.V().has("person", "nick", P.lt(b)), nonEmpty = false, indexed = indexable(b))
+        same(_.V().has("person", "nick", TextP.startingWith(b)), nonEmpty = false, indexed = indexable(b))
         for b2 <- bounds do
-          same(_.V().has("person", "nick", P.between(b, b2)), nonEmpty = false)
-    same(_.V().has("person", "nick", P.gt("😀"))).keySet shouldBe Set("p7", "p9", "p10", "p11")
+          same(_.V().has("person", "nick", P.between(b, b2)), nonEmpty = false,
+            indexed = indexable(b) && indexable(b2))
+    same(_.V().has("person", "nick", P.gt("😀")), indexed = true).keySet shouldBe Set("p7", "p9", "p10", "p11")
 
   test("edge lookups answer from edge indexes"):
     val before = IndexPlan.lookups.get
-    same(_.E().has("knows", "since", P.gte(Integer.valueOf(2010)))).size shouldBe 30
-    same(_.E().has("knows", "since", java.lang.Long.valueOf(2005L))).keySet shouldBe Set("k5", "k25", "k45")
+    same(_.E().has("knows", "since", P.gte(Integer.valueOf(2010))), indexed = true).size shouldBe 30
+    same(_.E().has("knows", "since", java.lang.Long.valueOf(2005L)), indexed = true).keySet shouldBe Set("k5", "k25", "k45")
     IndexPlan.lookups.get should be > before
 
   test("a label without the index is walked, one with it looked up"):
@@ -285,6 +303,18 @@ class IndexUseSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll wit
     walked.distinct.size shouldBe 201
     same(_.V().has("person", "name", "marko"), dg)
     dropping.tx().rollback()
+    // The plan run is reported: the label's lookup fell back to its walk
+    declare(db, "person", "name")
+    aspen.awaitIndex(db, "person", "name")
+    val fellBack = new java.util.concurrent.atomic.AtomicReference[String]("")
+    val ready2 = await(db.listIndexes())
+    val (planned2, text2) = dropping.planned[Vertex](IndexedElement.Vertex, Vector("person", "robot"), probes, ready2,
+      fellBack.set)
+    text2 shouldBe "person: index name (eq, 1 parts); robot: label walk"
+    await(db.dropIndex("person", "name"))
+    planned2.asScala.size shouldBe 211
+    fellBack.get shouldBe "person: index name (eq, 1 parts), fell back to label walk; robot: label walk"
+    dropping.tx().rollback()
     // Dropped after the first element of a 200-element lookup: fails, naming the index
     val t = dg.V().has("person", "age", P.gt(Integer.valueOf(0)))
     t.hasNext shouldBe true
@@ -293,6 +323,51 @@ class IndexUseSuite extends AnyFunSuite with Matchers with BeforeAndAfterAll wit
     val e = the[IllegalStateException] thrownBy t.toList
     e.getMessage should include("person.age")
     dropping.tx().rollback()
+
+  test("a step naming no label looks up indexed labels and walks the rest"):
+    val before = IndexPlan.lookups.get
+    same(_.V().has("name", "marko")).keySet shouldBe Set("p0", "p50", "p100", "p150", "r0")
+    IndexPlan.lookups.get - before shouldBe 1
+    annotation(g.V().has("name", "marko")) shouldBe "person: index name (eq, 1 parts); robot: label walk"
+    same(_.V().has("age", P.gt(Integer.valueOf(40))))
+        same(_.V().has("name", P.within()), nonEmpty = false)
+    annotation(g.V().has("name", P.within())) shouldBe "person: index name (eq, 0 parts); robot: label walk"
+    same(_.V().has("name", P.within("marko", "r3")))
+    same(_.E().has("since", Integer.valueOf(2010))).keySet shouldBe Set("k10", "k30", "k50")
+    annotation(g.E().has("since", Integer.valueOf(2010))) shouldBe "knows: index since (eq, 7 parts)"
+
+  test("no index on the key: the full walk, no listing"):
+    val before = IndexPlan.lookups.get
+    same(_.V().has("model", "m1")).size shouldBe 5
+    same(_.V().has("weight", P.gt(java.lang.Double.valueOf(5.0))).has("nothing", "x"), nonEmpty = false)
+    same(_.E().has("weight", P.gt(java.lang.Double.valueOf(5.0)))).size shouldBe 9
+    // An edge index does not serve a vertex step
+    same(_.V().has("since", Integer.valueOf(2010)), nonEmpty = false)
+    annotation(g.V().has("model", "m1")) shouldBe "full walk"
+    annotation(g.V().has("since", Integer.valueOf(2010))) shouldBe "full walk"
+    annotation(g.V()) shouldBe "full walk"
+    IndexPlan.lookups.get shouldBe before
+
+  test("a label predicate other than eq or within filters the listed labels"):
+    val before = IndexPlan.lookups.get
+    same(_.V().has(T.label, P.neq("robot")).has("name", "marko")).keySet shouldBe Set("p0", "p50", "p100", "p150")
+    IndexPlan.lookups.get - before shouldBe 1
+    annotation(g.V().has(T.label, P.neq("robot")).has("name", "marko")) shouldBe "person: index name (eq, 1 parts)"
+    same(_.V().has(T.label, P.without("person")).has("name", "marko")).keySet shouldBe Set("r0")
+    same(_.V().has(T.label, TextP.startingWith("per")).has("name", "marko"))
+    same(_.V().has(T.label, P.neq("robot").and(P.neq("person"))).has("name", "marko"), nonEmpty = false)
+
+  test("a vertex of a new label added in the transaction is found"):
+    try
+      graph.addVertex(T.id, "g1", T.label, "gadget", "name", "marko")
+      graph.vertices("p1").next().property("name", "marko")
+      same(_.V().has("name", "marko")).keySet shouldBe Set("p0", "p1", "p50", "p100", "p150", "r0", "g1")
+      annotation(g.V().has("name", "marko")) shouldBe
+        "gadget: label walk; person: index name (eq, 1 parts); robot: label walk"
+      graph.vertices("p1").next().addEdge("friend", graph.vertices("p2").next(), T.id, "f1", "since", Integer.valueOf(2010))
+      same(_.E().has("since", Integer.valueOf(2010))).keySet should contain("f1")
+    finally graph.tx().rollback()
+    ids(g.V().has("name", "marko")).keySet shouldBe Set("p0", "p50", "p100", "p150", "r0")
 
   test("profile reports the plan"):
     annotation(g.V().has("person", "name", "marko")) shouldBe "person: index name (eq, 1 parts)"

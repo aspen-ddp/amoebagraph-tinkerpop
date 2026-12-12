@@ -185,6 +185,20 @@ final class AmoebaTinkerGraph private (val db: GraphDatabase, conf: Configuratio
       case (IndexedElement.Edge, ProbePart.Range(from, to)) =>
         t.foreachEdgeInRange(label, key, from, to)(e => fn(AmoebaEdge(this, e)))
 
+  /** The labels of the vertices or edges, in UTF-8 byte order, including the open transaction's own writes. Awaits the
+    * listing, so not for the Aspen client's context
+    */
+  private[amoebagraph_tinkerpop] def labels(element: IndexedElement): Vector[String] =
+    val t = gtx
+    val found = new java.util.concurrent.ConcurrentLinkedQueue[String]()
+    val fn: String => Future[Unit] = label =>
+      found.add(label)
+      Future.unit
+    Blocking.await(element match
+      case IndexedElement.Vertex => t.foreachVertexLabel(fn)
+      case IndexedElement.Edge   => t.foreachEdgeLabel(fn))
+    found.asScala.toVector
+
   /** The vertices or edges of the labels, one label after another, each from its chosen index (`IndexPlan.choose`)
     * or by its walk; with the plan's profile text. A label's lookups failing `IndexNotFound`, `IndexNotReady` or
     * `IndexedValueTooLarge` before they yielded anything are replaced by its walk; an index gone after they yielded
@@ -193,13 +207,19 @@ final class AmoebaTinkerGraph private (val db: GraphDatabase, conf: Configuratio
     * no parts yields nothing for its label
     */
   private[amoebagraph_tinkerpop] def planned[E <: Element](element: IndexedElement, labels: Vector[String],
-      probes: Vector[Probe], ready: Vector[PropertyIndex]): (CloseableIterator[E], String) =
+      probes: Vector[Probe], ready: Vector[PropertyIndex],
+      onFallback: String => Unit = _ => ()): (CloseableIterator[E], String) =
     val t = gtx
     val plans = labels.map(label => label -> IndexPlan.choose(probes, ready, element, label).map(_._1))
-    val text = plans.map:
-      case (label, Some(p)) => s"$label: index ${p.key} (${IndexPlan.kindName(p.kind)}, ${p.parts.size} parts)"
-      case (label, None)    => s"$label: label walk"
-    .mkString("; ")
+    val fellBack = new java.util.concurrent.atomic.AtomicReference[Set[String]](Set.empty)
+    def render(fell: Set[String]): String =
+      plans.map:
+        case (label, Some(p)) =>
+          val fallen = if fell.contains(label) then ", fell back to label walk" else ""
+          s"$label: index ${p.key} (${IndexPlan.kindName(p.kind)}, ${p.parts.size} parts)$fallen"
+        case (label, None)    => s"$label: label walk"
+      .mkString("; ")
+    val text = render(Set.empty)
     given ExecutionContext = ExecutionContext.parasitic
     def indexed(label: String, probe: Probe, fn: Element => Future[Unit]): Future[Unit] =
       // Set before the element is handed over; read once the label's lookups have failed
@@ -213,6 +233,8 @@ final class AmoebaTinkerGraph private (val db: GraphDatabase, conf: Configuratio
           catch case scala.util.control.NonFatal(e) => Future.failed(e)
       .recoverWith:
         case _: (IndexNotFound | IndexNotReady | IndexedValueTooLarge) if !yielded.get =>
+          // Runs on the Aspen client's context, before the walk yields anything: the consumer sees it with the elements
+          onFallback(render(fellBack.updateAndGet(_ + label)))
           labelWalk(t, element, label)(fn)
         case e: (IndexNotFound | IndexNotReady) =>
           Future.failed(new IllegalStateException(s"The index on $label.${probe.key} was dropped during a lookup", e))
