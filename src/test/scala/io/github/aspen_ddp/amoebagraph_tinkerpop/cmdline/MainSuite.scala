@@ -78,7 +78,7 @@ class MainSuite extends CommandLineProgramTests:
   test("list takes only the client options"):
     parseClientCommand(Main, "list").map(_.mode) shouldBe Some("list")
 
-  // gremlin-core's SnakeYAML 2.0 would evict Aspen's 1.25 (build.sbt): every client config file would then fail to
+  // Aspen and gremlin-core must agree on SnakeYAML's major version: otherwise every client config file would fail to
   // load, which no test with the in-memory Aspen notices
   test("Aspen's YAML loading works on this class path"):
     val doc = io.github.aspen_ddp.aspen.common.util.YamlFormat.loadYamlString("system: a\nhosts: [b]\n")

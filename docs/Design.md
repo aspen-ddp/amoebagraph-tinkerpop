@@ -649,10 +649,9 @@ protobuf codecs); nothing else on the class path changes. A Netty module added t
 override list too.
 
 **An application's build repeats the overrides.** `dependencyOverrides` is not published in the POM, so an
-application depending on this jar resolves Gremlin Server's own versions: Netty 4.1 jars mixed with Aspen's 4.2, and
-SnakeYAML 2.0 (below), with which `ClientSession.open` and `GraphFactory.open(conf)` fail `NoSuchMethodError`. Its
-build must force Netty 4.2.19 for every module in `build.sbt`'s list and SnakeYAML 1.25; README, "Embedded use", has
-the sbt lines to copy.
+application depending on this jar resolves Gremlin Server's own versions: Netty 4.1 jars mixed with Aspen's 4.2. Its
+build must force Netty 4.2.19 for every module in `build.sbt`'s list; README, "Embedded use", has the sbt lines to
+copy.
 
 **Opening from a configuration.** `GraphFactory.open(conf)` with `gremlin.graph` set to
 `io.github.aspen_ddp.amoebagraph_tinkerpop.AmoebaTinkerGraph` reaches the companion's `open(Configuration)` (Scala's
@@ -665,12 +664,10 @@ failure after the client is made (starting its network's I/O thread, or loading 
 it is thrown; one inside `ClientSession.createAspenClient` leaves nothing for `open` to shut down (no test: neither
 step can be made to fail against the in-memory Aspen).
 
-**SnakeYAML.** `gremlin-core` brings SnakeYAML 2.0, which would evict Aspen's 1.25; 2.0 has no
-`SafeConstructor()`, with which Aspen reads every YAML file, so no Aspen client configuration would load (`serve`,
-`open(conf)` and `list` all fail with a `NoSuchMethodError`, which the in-memory tests never see). `build.sbt` pins
-Aspen's 1.25 (`dependencyOverrides`). 2.0's API is used only by YAML-file loaders this project never calls: Gremlin
-Server's `Settings.read` (its settings are made in code), commons-configuration's `YAMLConfiguration` and Groovy's
-sandbox settings. `MainSuite` loads YAML through Aspen to keep it so. Revisit the pin if Aspen moves to SnakeYAML 2.x.
+**SnakeYAML.** Aspen and `gremlin-core` both use SnakeYAML 2.0, so no override is needed. Aspen reads every YAML
+file with `SafeConstructor(LoaderOptions)`, the 2.x API; a TinkerPop upgrade that moved to another SnakeYAML major
+would break client configuration loading (`serve`, `open(conf)` and `list`) with a `NoSuchMethodError` the in-memory
+tests never see. `MainSuite` loads YAML through Aspen to catch that.
 
 **JDK.** JDK 22 or later, as Aspen needs. The test JVM runs with `--enable-native-access=ALL-UNNAMED` (zstd-jni and
 Netty load native code) and, on JDK 23 and later, `--sun-misc-unsafe-memory-access=allow` (Scala's lazy vals), which

@@ -50,10 +50,8 @@ g.addV("person").property(T.id, 1L).property("name", "ann").iterate()
 graph.tx().commit()
 ```
 
-The application's build must repeat two dependency overrides of this project's `build.sbt`, which a published POM
-does not carry: without them SnakeYAML 2.0 (from `gremlin-core`) evicts Aspen's 1.25, and `ClientSession.open` and
-`GraphFactory.open(conf)` fail with `NoSuchMethodError`; and Netty 4.1 jars (from Gremlin Server) mix with Aspen's
-4.2. In sbt:
+The application's build must repeat the Netty dependency overrides of this project's `build.sbt`, which a published
+POM does not carry: without them Netty 4.1 jars (from Gremlin Server) mix with Aspen's 4.2. In sbt:
 
 ```scala
 val nettyVersion = "4.2.19.Final"
@@ -67,7 +65,6 @@ dependencyOverrides ++= Seq(
   "netty-transport-native-kqueue", "netty-transport-native-unix-common", "netty-transport-rxtx",
   "netty-transport-sctp", "netty-transport-udt",
 ).map("io.netty" % _ % nettyVersion)
-dependencyOverrides += "org.yaml" % "snakeyaml" % "1.25"
 ```
 
 (Maven: the same versions in `<dependencyManagement>`.) On JDK 23 and later, run the JVM with
