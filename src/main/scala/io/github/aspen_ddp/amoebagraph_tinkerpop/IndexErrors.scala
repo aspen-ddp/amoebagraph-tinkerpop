@@ -3,7 +3,7 @@ package io.github.aspen_ddp.amoebagraph_tinkerpop
 import io.github.aspen_ddp.amoebagraph.error.{IndexedValueTooLarge, UniqueValueInUse}
 import org.apache.tinkerpop.gremlin.structure.util.TransactionException
 
-/** A commit refused because a value of a unique index is held by another vertex or edge (docs/Design.md, "Indexes").
+/** A commit refused because a value of a unique index is held by another vertex or edge (docs/Design.md, "Property indexes").
   * AmoebaGraph's error names the index's label and key, not the element kind
   */
 final class UniqueConstraintViolation(val label: String, val key: String, cause: UniqueValueInUse)

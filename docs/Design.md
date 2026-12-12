@@ -26,7 +26,7 @@ transaction commits as one AmoebaGraph transaction, so readers never see a parti
 AmoebaGraph's own `amoebagraph create`: this project opens and serves existing databases only, so a mistyped name fails
 rather than serving an empty new database.
 
-Not included (this version): property indexes (lookups by property value scan), multi-properties and meta-properties,
+Not included (this version): multi-properties and meta-properties,
 `GraphComputer`, graph variables, full-text or geo search, Groovy script evaluation and `io()` in the server, and
 authorization in the server: every user who logs in reads and changes the whole database.
 
@@ -223,12 +223,95 @@ Every folded container still filters what the iterator yields, so the results ar
 strategy; only the walk changes. The label walks are the transaction's, as the full walks are: inside an open
 transaction they include its uncommitted adds and leave out its uncommitted removes (`LabelWalkSuite`, against the same
 traversal `withoutStrategies(AmoebaGraphStepStrategy)`). Other predicates on the label (`neq`, `without`, text
-predicates) and property `has` steps walk every element and filter: there are no property indexes. Unlike TinkerGraph's
+predicates) walk every element and filter, and so do property `has` steps unless a property index answers them
+(next section). Unlike TinkerGraph's
 step, which copies its matches into a list, the iterator is lazy over the walk: a traversal that stops early (`limit()`)
 ends the walk when the traversal closes its steps, and the step closes its previous iterator when it supplies another or
 is reset. A cloned step (`traversal.clone()`, even of a traversal under way) has its own containers and its own walk,
 and never closes the original's.
 Not applied on a `GraphComputer` (not supported).
+
+## Property indexes
+
+AmoebaGraph keeps declared property indexes, one per (element kind, label, key), exact in the same Aspen transaction
+that changes the data. The graph step answers `has()` lookups from them. An index lookup never changes a result: it
+only replaces a walk of a label's elements, or of every element, by a lookup of the ones that can match.
+
+**Probes and the superset rule.** `strategy.IndexProbe` turns the `has` containers folded into a graph step into
+probes, one per property key (a key on `T.label`, `T.id`, `T.key` or `T.value` gets none). A probe is a list of parts,
+each an exact stored value or a range of stored values in unsigned byte order. The rule: every value the key's
+conditions accept lies in some part, and no stored value lies in two (overlapping parts are merged, an exact value
+inside a range is dropped), so an element is never yielded twice. A probe may be wider than the conditions. The step
+re-tests every folded container on what the lookup yields, so only the superset matters. A condition that cannot be
+bounded safely gets no probe and is left to the filter. The conditions of one key (an `and`, or several `has` steps)
+are intersected. A probe with no parts means nothing can match (`eq(NaN)`, `gt(5).lt(3)`), and no lookup is made.
+
+The conditions served: `eq` and `within` (exact values or the ranges below), `gt`, `gte`, `lt`, `lte` (so `between` and
+`inside`, which are `and`s of them), and `TextP.startingWith`. Anything else (`neq`, `without`, other text predicates,
+a value of a type not listed) is not served. A probe is ranked by its kind: `eq` on a unique index, `eq`, a range with
+both bounds, an open range. The fewest parts break a tie, then the order of the keys' first containers.
+
+**Per type.**
+- Strings, UUIDs, booleans and `Date` (not its subclasses): equality is one exact value. A string range is a range of
+  UTF-8 encodings, ordered by code point, where Gremlin compares by `String.compareTo` (UTF-16 units). They agree on
+  characters below U+D800, so a bound is cut at its first character at or above U+D800 and widened: the index may
+  return more, never less, and the filter decides.
+- Numbers: Gremlin compares numbers of different types in their common type (`NumberHelper.compare`): Long with Float
+  or Double as doubles, anything with BigDecimal as BigDecimals. An index keys on the stored bytes of one type, so a
+  numeric condition probes one part per stored type, found by binary search with `NumberHelper.compare` itself over
+  that type's values. `eq(1)` accepts a stored `1L`, `1.0` and `1.0f`. Because a Long converts to a double with
+  rounding, `eq(Long.MaxValue)` probes 5 parts. NaN is accepted by no condition. A BigInteger gets exact integer
+  bounds, or its whole tag when a bound is too long to form. A BigDecimal's encoding is canonical but not ordered, so
+  equality is exact and a range takes the whole tag. Only the numeric classes of `Byte` to `BigDecimal` are served.
+- `OffsetDateTime`: Gremlin orders by instant, then local time, and the encoding by instant, then offset. A probe spans
+  the instant's whole range of offsets, equality included.
+- `startingWith(prefix)`: the range of the prefix's string encoding up to the prefix followed by `0xFF`, for a prefix
+  without unpaired surrogates.
+
+**The one divergence.** `TextP.startingWith` on an indexed key is answered from the index as a range. A scan would
+throw `ClassCastException` when it meets a value of that key that is not a String. So with an index an error becomes
+an answer, but the answer is never different from what a scan returns where the scan returns one.
+
+**The key choice and planning.** A step plans per label, at run time (an index may be declared or dropped between runs;
+`explain()` and `toString` are unchanged). The labels are those of `hasLabel`/`T.label` `eq` or `within` in the step.
+For each, `strategy.IndexPlan.choose` takes the best-ranked probe whose key has a Ready index of the step's element
+kind on that label, and the label's elements come from its lookups, one part after another. A label with no usable
+probe is walked. Only Ready indexes are used: one Building would miss elements. The definitions are read
+(`GraphDatabase.listIndexes`) only when the containers give some probe.
+
+With no label in the step, the labels are listed through AmoebaGraph's `foreachVertexLabel` and `foreachEdgeLabel`
+(public for this use), filtered by the step's other containers on `T.label`, and each is planned as above. The listing
+is made only when some probed key has a Ready index of the step's element kind; otherwise the step does the full walk,
+as before. A label without an index is label-walked, so every element is reached once whatever mix of indexes there
+is.
+
+**Fallback.** If a label's lookup fails with `IndexNotFound`, `IndexNotReady` or `IndexedValueTooLarge` before it
+yielded an element, the label is walked instead, and the profile says "fell back to label walk". If the index is gone
+after elements were yielded, switching to the walk would repeat them, so the traversal throws
+`IllegalStateException("The index on $label.$key was dropped during a lookup")`. Other errors propagate as walk errors
+do. The iterator stays lazy, closes on `limit()` and reset, and clones as in "Reads and walks".
+
+**Profile.** A profiled step carries the plan it ran as the annotation `amoebagraph` of its metrics: per label, either
+`person: index email (eq, 2 parts)` (the kind is `eq`, `range` or `open-range`) or `person: label walk`, joined with
+`; `, or `full walk`. A fallback adds `, fell back to label walk` to its label's text.
+
+**Errors.** `UniqueConstraintViolation` and `IndexedValueRefused` are `TransactionException`s in the root package,
+each with the label and the key (AmoebaGraph's error, which does not name the element kind, is the cause).
+- A commit refused because a unique index already holds the value throws `UniqueConstraintViolation`.
+- A value over `db.config.indexedValueLimit` for a key with a Building or Ready index is refused at write time
+  (`addVertex`, `addEdge`, `property`) with an `IllegalArgumentException`, as other size errors are; values within
+  the limit cost no read. The commit stays authoritative (an index declared after the write was buffered): it throws
+  `IndexedValueRefused`.
+- `ReadConflict` and `CommitOutcomeUnknown` surface as before.
+
+**Services.** `AmoebaTinkerGraph.getServiceRegistry` registers three start-only `g.call()` services, which work
+embedded and over Gremlin Server (`g.call(...)` is gremlin-lang): `amoeba.index.declare(label, key, unique, element)`,
+`amoeba.index.drop(label, key, element)` and `amoeba.index.list()`. `element` is `'vertex'` (default) or `'edge'`.
+Each yields maps of `element`, `label`, `key`, `unique`, `state` (`Building`, `Ready` or `Failed`), `reason` (Failed
+only) and `indexed` (Building only). Each runs outside the calling thread's transaction. They reject parameter keys
+they do not know, so a misspelled `unique` is an error, not a plain index. They are open to every connected client, as
+the rest of the server is (no authorization): any user who can log in can declare or drop an index (Backlog.txt,
+"Authorization of index management").
 
 ## Server
 
@@ -512,7 +595,22 @@ Tags left out, as features declared off or not TinkerPop's: `@GraphComputerOnly`
 The other `@InsertionOrderingRequired` scenarios pass. TinkerPop's step definitions skip a few scenarios of their own
 (Gherkin cannot express them). One run of the feature tests takes about 5 minutes.
 
+**Process feature tests with indexes.** `conformance.AmoebaIndexedFeatureTest` runs the same scenarios, tags and skips
+again through `conformance.AmoebaIndexedWorld`, which declares a non-unique index on every (label, key) the toy graphs
+hold, and on the keys the feature files write into the empty graph, and waits for them to be Ready. No result may
+depend on whether an index exists. It counts index lookups and fails if none ran, so it cannot pass by never using
+them. It is opt-in: it runs only with `AMOEBA_INDEXED_FEATURES` set,
+`AMOEBA_INDEXED_FEATURES=1 sbt 'testOnly *AmoebaIndexedFeatureTest'`, and is skipped otherwise. Two upstream bugs it
+exposed keep it off by default (Backlog.txt): rarely (about 1 in 400 setups of 24 indexes) `listIndexes` fails "the
+index catalog has no generation", and in the full `sbt test` a transaction of the shared `TestNetwork` never settled,
+so every later new database timed out. Both are expected to be in Aspen, and it becomes a default test once fixed.
+
 ## Operational requirements
+
+**Index builds need AmoebaGraph's jar on the hosts.** Declaring an index starts a background build, an Aspen system
+durable task of AmoebaGraph's, run by the hosts as its other tasks are (vertex cleanup). Hosts need AmoebaGraph's jar
+loaded, as before; this project's jar is still not needed on them. Until the build ends the index is Building and is
+not used.
 
 **Mixin forwarders.** The build compiles with `-Xmixin-force-forwarders:false`, and must keep it. By default Scala 3
 gives a class a forwarder for every Java default method it inherits, and with it lists the default's interface

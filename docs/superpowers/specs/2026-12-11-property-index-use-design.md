@@ -153,8 +153,8 @@ under approach A the choice is made at run time.
 ### 5. Errors
 
 - **`UniqueValueInUse`** at commit: `AmoebaTransaction.doCommit` throws a new `UniqueConstraintViolation`, a
-  `TransactionException` subclass in the root package, with the element kind, label and key, and AmoebaGraph's error as
-  cause. When AmoebaGraph reports it as `ReadConflict` or `CommitOutcomeUnknown`, those surface as today.
+  `TransactionException` subclass in the root package, with the label and key (AmoebaGraph's error does not name the element kind), and
+  AmoebaGraph's error as cause. When AmoebaGraph reports it as `ReadConflict` or `CommitOutcomeUnknown`, those surface as today.
 - **`IndexedValueTooLarge`**: setting a property (vertex or edge, `property(...)`, `addVertex`, `addEdge`) whose
   encoded value exceeds `db.config.indexedValueLimit` reads the definitions, and if the element's label has a
   `Building` or `Ready` index on the key, refuses it at once with `IllegalArgumentException`, as other size errors are

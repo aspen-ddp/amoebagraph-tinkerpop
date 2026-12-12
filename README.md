@@ -11,7 +11,8 @@ amoebagraph-tinkerpop is an [Apache TinkerPop](https://tinkerpop.apache.org/) 3.
 
 One TinkerPop transaction commits as one AmoebaGraph transaction, so readers never see a partial change. Unsupported
 TinkerPop features (multi-properties, meta-properties, `GraphComputer`, graph variables) are declared unsupported,
-never faked, and lookups by property value scan: there are no property indexes yet. `docs/Design.md` describes the
+never faked. Lookups by property value use AmoebaGraph's property indexes where they are declared (`amoeba.index.*`
+services), and scan otherwise. `docs/Design.md` describes the
 design; open work is in `Backlog.txt`.
 
 ## Building

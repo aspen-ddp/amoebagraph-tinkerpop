@@ -31,18 +31,22 @@ Package root: `src/main/scala/io/github/aspen_ddp/amoebagraph_tinkerpop/`
 
 | Path | Holds |
 |---|---|
-| (root) | `AmoebaTinkerGraph` (the `Graph`; its companion opens one and registers the strategies), `AmoebaVertex`, `AmoebaEdge`, `AmoebaVertexProperty`, `AmoebaProperty`, `AmoebaTransaction` (thread-local, over `GraphTransaction`), `AmoebaFeatures`, `RawId` (the id of a `GraphId` this project did not encode) |
+| (root) | `AmoebaTinkerGraph` (the `Graph`; its companion opens one and registers the strategies), `AmoebaVertex`, `AmoebaEdge`, `AmoebaVertexProperty`, `AmoebaProperty`, `AmoebaTransaction` (thread-local, over `GraphTransaction`), `AmoebaFeatures`, `IndexErrors` (`UniqueConstraintViolation`, `IndexedValueRefused`), `RawId` (the id of a `GraphId` this project did not encode) |
 | `codec` | `IdCodec`, `ValueCodec`: ids and property values to and from AmoebaGraph's bytes |
 | `impl` | `Blocking` (awaiting futures, error translation), `WalkIterator` (a push walk as a `CloseableIterator`), `ErrorText` (an error as the one-line message the command line prints) |
-| `strategy` | `AmoebaGraphStep`, `AmoebaGraphStepStrategy` |
+| `strategy` | `AmoebaGraphStep`, `AmoebaGraphStepStrategy`; `IndexProbe` (`has` conditions as index probes), `IndexPlan` (which index answers a label) |
+| `service` | `IndexServices`: the `amoeba.index.declare`, `.drop` and `.list` `g.call()` services |
 | `server` | `GremlinService`: Gremlin Server configured in code, open or secured (`Security`); `GremlinLangOnly` and its channelizer, refusing what Groovy would evaluate and running authentication off the event loops; `OriginCheck`, refusing WebSocket handshakes of web pages of other origins; `ServedTraversalSource`, refusing `io()`; `ServerTls` (`TlsSetting`, `LoadedTls`) and `SelfSigned`, the TLS context and `--tls-dir`'s certificate; `AmoebaAuthenticator`, logins against the database's users; `UserRefresh`, their snapshot, reloaded every 10 seconds |
 | `cmdline` | `TinkerpopArgs` (with `TlsOptions`), `Main`: the command line program |
 
 Tests, in `src/test/scala/io/github/aspen_ddp/amoebagraph_tinkerpop/`: `BlockingAspen` (a real-threaded in-memory
 Aspen that application threads may block on; `BlockingAspen.shared` for the conformance suites), `BoundarySuite`, a
-suite per part, and `conformance/` (`AmoebaGraphProvider` and `AmoebaTestGraphs`, `AmoebaWorld`), with the structure
-suite, `AmoebaStructureStandardTest`, and the process feature tests, `AmoebaFeatureTest` (Cucumber), in
+suite per part (`IndexProbeSuite`, `IndexUseSuite`, `IndexErrorsSuite`, `IndexServicesSuite` for property indexes), and `conformance/` (`AmoebaGraphProvider` and `AmoebaTestGraphs`, `AmoebaWorld`, `AmoebaIndexedWorld`), with the structure
+suite, `AmoebaStructureStandardTest`, and the process feature tests, `AmoebaFeatureTest` (Cucumber), and `AmoebaIndexedFeatureTest` (the same with property
+indexes declared; opt-in, see below), in
 `src/test/java/.../conformance/` (a JUnit 4 runner is simplest declared in Java).
+The indexed feature tests run only with `AMOEBA_INDEXED_FEATURES` set (two upstream bugs, `Backlog.txt`):
+`AMOEBA_INDEXED_FEATURES=1 sbt 'testOnly *AmoebaIndexedFeatureTest'`.
 One TinkerPop test class alone: `GREMLIN_TESTS=<its full name> sbt 'testOnly *AmoebaStructureStandardTest'`.
 Some feature scenarios alone, by a regular expression on their names:
 `sbt 'set Test/javaOptions += "-Dcucumber.filter.name=<regex>"' 'testOnly *AmoebaFeatureTest'`.
