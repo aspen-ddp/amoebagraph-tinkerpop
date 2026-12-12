@@ -1,6 +1,8 @@
 package io.github.aspen_ddp.amoebagraph_tinkerpop.service
 
 import io.github.aspen_ddp.amoebagraph.IndexedElement
+import org.apache.tinkerpop.gremlin.structure.T
+import org.apache.tinkerpop.gremlin.structure.service.Service
 import io.github.aspen_ddp.amoebagraph.error.{IndexAlreadyExists, IndexNotFound}
 import io.github.aspen_ddp.amoebagraph_tinkerpop.{AmoebaTinkerGraph, BlockingAspen}
 import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversalSource
@@ -87,7 +89,24 @@ class IndexServicesSuite extends AnyFunSuite with Matchers with BeforeAndAfterAl
       bad("amoeba.index.drop", "label" -> "person").getMessage should include ("key")
       bad("amoeba.index.declare", "label" -> "person", "key" -> "name", "element" -> "node").getMessage should include ("element")
       bad("amoeba.index.declare", "label" -> "person", "key" -> "name", "unique" -> "yes").getMessage should include ("unique")
+      bad("amoeba.index.declare", "label" -> "person", "key" -> "name", "uniqe" -> java.lang.Boolean.TRUE).getMessage should include ("uniqe")
+      bad("amoeba.index.drop", "label" -> "person", "key" -> "name", "uniqe" -> java.lang.Boolean.TRUE).getMessage should include ("uniqe")
+      bad("amoeba.index.list", "extra" -> "x").getMessage should include ("extra")
       list(g) shouldBe empty
+
+  test("a service call is independent of the thread's open transaction"):
+    withGraph: (graph, g) =>
+      graph.addVertex(T.label, "person", "name", "buffered")
+      call(g, "amoeba.index.declare", "label" -> "person", "key" -> "name")
+      graph.tx().rollback()
+      list(g).map(_.get("key")) shouldBe List("name")
+      g.V().toList.size shouldBe 0
+
+  test("a service is refused mid-traversal"):
+    withGraph: (graph, g) =>
+      val e = intercept[Exception](g.V().call("amoeba.index.list").toList)
+      Iterator.iterate[Throwable](e)(_.getCause).takeWhile(_ != null).map(_.getMessage).mkString(" | ") should include (
+        Service.Exceptions.cannotUseMidTraversal)
 
   test("the services are described by the directory"):
     withGraph: (graph, g) =>

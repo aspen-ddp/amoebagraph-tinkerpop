@@ -24,16 +24,19 @@ object IndexServices:
   def registry(graph: AmoebaTinkerGraph): ServiceRegistry =
     val registry = new ServiceRegistry()
     registry.registerService(factory(Declare, describe(withUnique = true), params =>
+      known(params, Set("label", "key", "unique", "element"))
       val (element, label, key) = target(params)
       val isUnique = unique(params)
       Blocking.await(graph.db.declareIndex(label, key, isUnique, element))
       current(graph, element, label, key)))
     registry.registerService(factory(Drop, describe(withUnique = false), params =>
+      known(params, Set("label", "key", "element"))
       val (element, label, key) = target(params)
       val index = current(graph, element, label, key)
       Blocking.await(graph.db.dropIndex(label, key, element))
       index))
-    registry.registerService(factory(List, Collections.emptyMap(), _ =>
+    registry.registerService(factory(List, Collections.emptyMap(), params =>
+      known(params, Set.empty)
       Blocking.await(graph.db.listIndexes()).iterator.map(row)))
     registry
 
@@ -44,6 +47,11 @@ object IndexServices:
     if withUnique then m.put("unique", "true for a unique index (optional, default false)")
     m.put("element", "'vertex' (default) or 'edge'")
     m
+
+  /** Parameters outside `allowed` fail the call: a misspelled optional one (`uniqe`) would otherwise be ignored */
+  private def known(params: JMap[?, ?], allowed: Set[String]): Unit =
+    params.keySet.asScala.map(String.valueOf).toList.sorted.find(k => !allowed.contains(k)).foreach: k =>
+      throw new IllegalArgumentException(s"Unknown parameter '$k'; the parameters are: ${allowed.toList.sorted.mkString(", ")}")
 
   private def target(params: JMap[?, ?]): (IndexedElement, String, String) =
     val element = params.get("element") match
