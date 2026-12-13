@@ -22,7 +22,9 @@ import scala.concurrent.duration.*
   * on. Here the `TestNetwork` is built directly: its bootstrap host runs on a `StoreThreadPool` (its stores on their
   * own threads, as `ThreadedHostSuite` in Aspen runs them), its client on a fixed pool of daemon threads, and a daemon
   * pump calls `handleEvents` every 10 ms, which keeps the host's join ceiling renewed (a test in lockstep drives that
-  * itself). The client records its own outcomes (`clientStatusCache`), so its reads see its own commits.
+  * itself). The network also drives its heartbeat (`driveHeartbeat`), as a production host runs one, so a transaction
+  * that stalls ends (TransactionOutcomeUnknown at the client's give-up, and store expiry) instead of staying in flight
+  * for good. The client records its own outcomes (`clientStatusCache`), so its reads see its own commits.
   *
   * It also runs Aspen system durable tasks (index builds, vertex cleanups) as an Aspen host would: the system task
   * service runs, and the pump hands the tasks it dispatches to a `SystemTaskRunner`. See `awaitIndex`.
@@ -41,7 +43,7 @@ final class BlockingAspen:
 
   private val net = new TestNetwork(ec, SystemTaskExecutorService :: GraphDatabase.typeFactories,
     threading = _ => new StoreThreadPool(maxThreads = 3),
-    hostOptions = TestNetwork.HostOptions(clientStatusCache = true))
+    hostOptions = TestNetwork.HostOptions(clientStatusCache = true, driveHeartbeat = Some(200.millis)))
 
   // The system task service's periods are JVM-global; they stay fast for the life of this system
   SystemTaskSuite.fastPeriods(true)
@@ -110,6 +112,7 @@ final class BlockingAspen:
     */
   def shutdown(): Unit =
     pump.shutdownNow()
+    net.stopDrivingHeartbeat()
     runner.shutdown()
     executor.shutdown()
     SystemTaskSuite.fastPeriods(false)
