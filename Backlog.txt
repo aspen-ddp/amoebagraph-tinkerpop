@@ -34,12 +34,12 @@ Upstream: "the index catalog has no generation"
   then BlockingAspen.shared.awaitIndex(db, l, k, e) for each. 400 rounds take about 4.5 minutes and fail about once. Suspected: Aspen's KV read restoration under concurrent catalog rewrites and guards. The same
   read backs planning: a step whose read fails plans walks (logging a warning), so a traversal does not fail on it. Turn the indexed runner on by default once fixed.
 
-Upstream: a stuck transaction in TestNetwork
-  AmoebaIndexedFeatureTest; Aspen's TestNetwork
-  In the full sbt test with the indexed runner on, a transaction in the shared TestNetwork never settled, so every
-  later newDatabase timed out in waitForTransactionsToComplete (details in task-8-report.md, same directory). Likely
-  Aspen's Todo item 1: no prepare retransmit and no recovery drivers in TestNetwork. Turn the indexed runner on by
-  default once fixed.
+Flaky: LabelWalkSuite "limit over a label walk ends it"
+  strategy.LabelWalkSuite
+  Failed once in a full sbt test with the indexed runner on: "136 was not less than or equal to 119". It compares
+  Thread.activeCount, which counts the whole JVM, before and after 200 limited walks, while other suites run in the same
+  JVM and start and end threads of their own (BlockingAspen's pools idle out after a second). Count only the threads a
+  walk could leave behind (by name, or by diffing Thread.getAllStackTraces), or check that the walk's resources close.
 
 Index values: BigDecimal ranges
   codec.ValueCodec, strategy.IndexProbe

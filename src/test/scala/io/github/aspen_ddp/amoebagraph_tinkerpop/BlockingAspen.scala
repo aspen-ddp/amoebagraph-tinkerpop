@@ -82,8 +82,18 @@ final class BlockingAspen:
     val allocator = PoolObjectAllocatorId(net.radicle.poolId)
     val name = s"db-${databases.incrementAndGet()}"
     val db = Await.result(GraphDatabase.create(client, name, config(DatabaseConfig(allocator, allocator))), 60.seconds)
-    Await.result(net.waitForTransactionsToComplete(), 60.seconds)
+    awaitTransactionsSettled()
     (name, db)
+
+  /** Blocks until no host has a transaction in flight. Fails after 60 s with every in-flight transaction's state
+    * (TestNetwork.transactionStatus), which Aspen's silenced logging would otherwise hide
+    */
+  def awaitTransactionsSettled(): Unit =
+    try Await.result(net.waitForTransactionsToComplete(), 60.seconds)
+    catch case e: java.util.concurrent.TimeoutException =>
+      val status = net.transactionStatus()
+      System.err.println(s"BlockingAspen: transactions still in flight after 60 s:\n$status")
+      throw AssertionError(s"transactions still in flight after 60 s:\n$status", e)
 
   /** Blocks, polling `listIndexes` every 50 ms, until the index on (label, key) of `element`s is in `state`; yields it
     * as then listed. Fails after 120 s, naming the index and its last state. The index builds as the system task
