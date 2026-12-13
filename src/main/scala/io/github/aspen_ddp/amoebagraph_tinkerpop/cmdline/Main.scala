@@ -31,10 +31,7 @@ object Main extends CommandLineProgram[TinkerpopArgs]("amoebagraph-gremlin"):
   private def serveArgs(p: ArgParser): List[OptionDef[?, TinkerpopArgs]] =
     import p.*
     val defaults = GremlinService.Options()
-    List(
-      clientConfigArg(p),
-      bootstrapHostOption(p),
-
+    clientArgs(p) ::: List(
       networkCacheDirOption(p,
         "Directory in which to cache network lookups across restarts. It must not be shared by two processes"),
 
@@ -115,7 +112,7 @@ object Main extends CommandLineProgram[TinkerpopArgs]("amoebagraph-gremlin"):
 
   val Commands: List[Command[TinkerpopArgs]] = List(
     Command("serve", "Serves an AmoebaGraph database with Gremlin Server", serveArgs, c => serve(c.session, c)),
-    Command("list", "Lists all AmoebaGraph databases", configOnlyArgs,
+    Command("list", "Lists all AmoebaGraph databases", clientArgs,
       c => list_entries(c.session, "Databases", _.listRegisteredIds(GraphDatabase.RegistryNamespace), identity)),
   )
 

@@ -28,7 +28,13 @@ This project opens and serves existing databases only, so that a mistyped name f
 database. Create one with AmoebaGraph's own program, against a running Aspen system (see Aspen's README for starting
 one):
 
-    amoebagraph create /tmp/aspen-test/aspen-client-config.yaml social aspen-bootstrap
+    export ASPEN_CLIENT_CONFIG=/tmp/aspen-test/aspen-client-config.yaml
+    amoebagraph create social aspen-bootstrap
+
+Both `amoebagraph` and `amoebagraph-gremlin` find the Aspen client config the way Aspen's own CLI does: `--config
+<file>` or `--system <name>`, else the `ASPEN_CLIENT_CONFIG` or `ASPEN_SYSTEM` environment variable, else
+`aspen-client-config.yaml` in the current directory or a parent. The examples below assume `ASPEN_CLIENT_CONFIG` is
+set as above.
 
 Every Aspen host of the system needs AmoebaGraph's jar loaded (see AmoebaGraph's README, "Registering AmoebaGraph's
 types"); this project adds no Aspen types of its own.
@@ -96,7 +102,7 @@ amoebagraph.network-cache-dir=/var/cache/amoebagraph-tinkerpop
 ## Serving a database
 
     sbt compile
-    ./amoebagraph-gremlin serve /tmp/aspen-test/aspen-client-config.yaml social
+    ./amoebagraph-gremlin serve social
 
 `amoebagraph-gremlin`, at the root of the checkout, runs the program in a JVM of its own. It may be linked onto the
 `PATH` (`ln -s $PWD/amoebagraph-gremlin ~/bin/`), and paths in its arguments are relative to the directory it is run
@@ -112,12 +118,13 @@ do so on every run. Options, before the database name:
 | `--workers <count>` | `256` | Gremlin Server's worker threads; each request holds one for its Aspen I/O |
 | `--evaluation-timeout <duration>` | `10m` | longest a request may run, such as `30s` |
 | `--network-cache-dir <dir>` | none | caches network lookups across restarts; not shared by two processes |
+| `--config <file>`, `--system <name>` | see above | the Aspen client config |
 | `--bootstrap-host <host[:port]>` | | fetches the bootstrap config from this host first |
 | `--tls-cert <file>`, `--tls-key <file>` | | TLS with your certificate (PEM chain, leaf first) and its PKCS#8 PEM key |
 | `--tls-dir <dir>` | | TLS with a self-signed certificate kept in this directory |
 | `--tls-name <name>` | | repeatable: another name or address for the certificate generated in `--tls-dir` |
 
-`list <client-config-file>` lists the databases. The server speaks GraphBinary, and evaluates traversals (without
+`list` lists the databases. The server speaks GraphBinary, and evaluates traversals (without
 lambdas) and `gremlin-lang` scripts (with the alias `g`); Groovy scripts and lambdas are refused. A sessionless
 request commits when it succeeds; `g.tx()` (a session) spans requests until its `commit()` or `rollback()`. It is
 stopped by killing it.
@@ -176,9 +183,9 @@ connection.close()
 Add a user to the database with AmoebaGraph's program. It asks for the password twice on a terminal, or reads one line
 of standard input; a password is never an argument:
 
-    amoebagraph add-user /tmp/aspen-test/aspen-client-config.yaml social alice
-    amoebagraph list-users /tmp/aspen-test/aspen-client-config.yaml social
-    amoebagraph remove-user /tmp/aspen-test/aspen-client-config.yaml social alice
+    amoebagraph add-user social alice
+    amoebagraph list-users social
+    amoebagraph remove-user social alice
 
 Once a database has a user, it is served secured only. A running server sees a user added or removed within about 10
 seconds; a connection already logged in stays so when its user is removed. Every user can read and change the whole
@@ -186,7 +193,7 @@ database.
 
 Then serve it with TLS. With a self-signed certificate, generated at the first start and reused after:
 
-    ./amoebagraph-gremlin serve /tmp/aspen-test/aspen-client-config.yaml --host 0.0.0.0 --tls-dir /tmp/tls \
+    ./amoebagraph-gremlin serve --host 0.0.0.0 --tls-dir /tmp/tls \
         --tls-name db.example.com social
 
 It prints:
@@ -204,7 +211,7 @@ delete both files to generate a new one. Several `serve` processes on one machin
 With a certificate of your own, such as Let's Encrypt's:
 
     LE=/etc/letsencrypt/live/db.example.com
-    ./amoebagraph-gremlin serve /tmp/aspen-test/aspen-client-config.yaml --host 0.0.0.0 \
+    ./amoebagraph-gremlin serve --host 0.0.0.0 \
         --tls-cert $LE/fullchain.pem --tls-key $LE/privkey.pem social
 
 The files are read once, at start (the user running `serve` must be able to read the key): a renewed certificate

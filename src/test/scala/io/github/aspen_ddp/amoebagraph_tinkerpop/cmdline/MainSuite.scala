@@ -43,7 +43,7 @@ class MainSuite extends CommandLineProgramTests:
       val cfg = emptyFile(dir / "aspen-client-config.yaml")
       val err = ByteArrayOutputStream()
       val parsed = Console.withErr(err):
-        Main.buildParser.parse(Seq("serve", cfg) ++ args, Main.emptyArgs)
+        Main.buildParser.parse(Seq("serve", "--config", cfg) ++ args, Main.emptyArgs)
       parsed shouldBe None
       err.toString
 

@@ -466,7 +466,7 @@ The `Origin` check is the same in both modes: secured, it is defence in depth, s
 password.
 
 **The `serve` command.** `cmdline.Main` is the `amoebagraph-gremlin` program, on Aspen's `CommandLineProgram` as
-`amoebagraph` and `amoebafs` are. `serve <client-config-file> [options] <database-name>`, modelled on `amoebafs serve`:
+`amoebagraph` and `amoebafs` are. `serve [options] <database-name>`, finding the client config through `CommandLineProgram.clientArgs` like every Aspen program,, modelled on `amoebafs serve`:
 
 | Option | Default | |
 |---|---|---|
@@ -507,7 +507,7 @@ stopped by killing it). Open: `AmoebaGraph Gremlin Server listening on <host>:<p
 `AmoebaGraph Gremlin Server listening on <host>:<port> (TLS), database <name>`, then `Certificate SHA-256 fingerprint:
 <fp>` (the leaf's DER encoding, uppercase hex pairs joined by `:`) and, for a generated certificate, `Self-signed
 certificate: <path of cert.pem>`, so a client can verify, pin or trust it. A server that cannot start (a port in use)
-prints a one-line error and exits 1. `list <client-config-file>` lists the databases, as `amoebagraph list` does.
+prints a one-line error and exits 1. `list` lists the databases, as `amoebagraph list` does.
 `Main.startServing(client, name, options)` is everything of `serve` after the client is made, which the tests run
 against the in-memory Aspen.
 
