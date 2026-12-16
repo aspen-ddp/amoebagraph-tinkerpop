@@ -15,29 +15,15 @@ never faked. Lookups by property value use AmoebaGraph's property indexes where 
 services), and scan otherwise. `docs/Design.md` describes the
 design; open work is in `Backlog.txt`.
 
-## Building
+## Getting started
 
-It needs JDK 22 or later, as Aspen does. AmoebaGraph and Aspen are not published to a public repository yet. Run
-`sbt publishLocal` in an Aspen checkout, then in an AmoebaGraph checkout (and again after any change to either), then:
+[docs/Setup.md](docs/Setup.md) is a step-by-step guide from an empty machine to a served database: the build
+environment (JDK 22 or later, and sbt, with notes for Java developers new to it), building and publishing Aspen and
+AmoebaGraph (neither is on a public repository yet), building this project, running an Aspen host with 3-way
+replication, and creating a database with AmoebaGraph's `amoebagraph` program. The examples below assume a database
+named `social`, created as there, and `ASPEN_CLIENT_CONFIG` naming the Aspen client config.
 
-    sbt test
-
-## Creating a database
-
-This project opens and serves existing databases only, so that a mistyped name fails rather than serving an empty new
-database. Create one with AmoebaGraph's own program, against a running Aspen system (see Aspen's README for starting
-one):
-
-    export ASPEN_CLIENT_CONFIG=/tmp/aspen-test/aspen-client-config.yaml
-    amoebagraph create social aspen-bootstrap
-
-Both `amoebagraph` and `amoebagraph-gremlin` find the Aspen client config the way Aspen's own CLI does: `--config
-<file>` or `--system <name>`, else the `ASPEN_CLIENT_CONFIG` or `ASPEN_SYSTEM` environment variable, else
-`aspen-client-config.yaml` in the current directory or a parent. The examples below assume `ASPEN_CLIENT_CONFIG` is
-set as above.
-
-Every Aspen host of the system needs AmoebaGraph's jar loaded (see AmoebaGraph's README, "Registering AmoebaGraph's
-types"); this project adds no Aspen types of its own.
+`sbt test` runs this project's tests, which start an Aspen system of their own in memory.
 
 ## Embedded use
 
@@ -81,7 +67,7 @@ Or through TinkerPop's `GraphFactory`, which makes an Aspen client of its own (c
 
 ```properties
 gremlin.graph=io.github.aspen_ddp.amoebagraph_tinkerpop.AmoebaTinkerGraph
-amoebagraph.client-config=/tmp/aspen-test/aspen-client-config.yaml
+amoebagraph.client-config=/path/to/aspen-client-config.yaml
 amoebagraph.database=social
 # optional
 amoebagraph.network-cache-dir=/var/cache/amoebagraph-tinkerpop
@@ -118,7 +104,7 @@ do so on every run. Options, before the database name:
 | `--workers <count>` | `256` | Gremlin Server's worker threads; each request holds one for its Aspen I/O |
 | `--evaluation-timeout <duration>` | `10m` | longest a request may run, such as `30s` |
 | `--network-cache-dir <dir>` | none | caches network lookups across restarts; not shared by two processes |
-| `--config <file>`, `--system <name>` | see above | the Aspen client config |
+| `--config <file>`, `--system <name>` | see `docs/Setup.md`, section 7 | the Aspen client config |
 | `--bootstrap-host <host[:port]>` | | fetches the bootstrap config from this host first |
 | `--tls-cert <file>`, `--tls-key <file>` | | TLS with your certificate (PEM chain, leaf first) and its PKCS#8 PEM key |
 | `--tls-dir <dir>` | | TLS with a self-signed certificate kept in this directory |
